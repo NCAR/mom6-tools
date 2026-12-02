@@ -11,7 +11,7 @@ import socket
 
 def parse_args():
   parser = get_parser(description='''Create a new case to be processed using mom6_tools.''',
-                      config=False,
+                      config=True,
                       dates=False,
                       workers=False)
   parser.add_argument('caseroot', type=str,

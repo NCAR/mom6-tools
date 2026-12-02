@@ -31,11 +31,14 @@ def parse_args():
 def main(stream=False):
   # Get options
   args = parse_args()
-  nw = args.number_of_workers
+  # No debug options currently
+  if args.debug:
+    print('Debugging is on. No verbose printing statements have been added yet, but this flag is reserved for future use.')
 
-  # Read in the yaml file
+  # Read in the yaml file and args
   dcase = DiagsCase(args.diag_config_yml_path)
   ocn_diag_root = dcase.ocn_diag_root
+  nw = args.number_of_workers
 
   args.casename = dcase.casename
 

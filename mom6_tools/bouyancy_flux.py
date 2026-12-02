@@ -163,6 +163,10 @@ def main():
   Main procedure that calls the driver.
   '''
   args = parse_args()
+  # No debug options currently
+  if args.debug:
+    print('Debugging is on. No verbose printing statements have been added yet, but this flag is reserved for future use.')
+  
   driver(args)
 
 # Invoke main() which calls parse_args() and the driver.

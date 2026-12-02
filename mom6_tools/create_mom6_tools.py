@@ -13,17 +13,13 @@ def parse_args():
                       config=False,
                       dates=False,
                       workers=False)
-  parser.add_argument('caseroot', type=str,
+  parser.add_argument('--caseroot', type=str,
                       help='''Path to the CASEROOT''')
-  parser.add_argument('shortname', type=str,
+  parser.add_argument('--shortname', type=str,
                       help='''A short name describing the experiment''')
   parser.add_argument('--ocn_diag_root', type=str, default=None,
                       help='''Path to store diagnostics output. Default is
                       <current directory>/<casename>/ncfiles/''')
-  parser.add_argument('-sd', '--start_date', type=str, default='0038-01-01',
-                      help='''Start year to compute averages. Default 0038-01-01''')
-  parser.add_argument('-ed', '--end_date', type=str, default='0059-01-01',
-                      help='''End year to compute averages. Default 0059-01-01''')
   return parser.parse_args()
 
 def main():

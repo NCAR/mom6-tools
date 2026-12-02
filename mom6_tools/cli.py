@@ -33,8 +33,6 @@ def get_parser(description, epilog=None, config=True, dates=True, workers=True):
                         help='''Start date to compute averages. Default is to use value set in the yaml file.''')
     parser.add_argument('-ed', '--end_date', type=str, default='',
                         help='''End date to compute averages. Default is to use value set in the yaml file.''')
-  parser.add_argument('-debug', action='store_true',
-                      help='''Add printing statements for debugging purposes.''')
   if workers:
     parser.add_argument('-nw', '--number_of_workers', type=int, default=0,
                         help='''Number of workers to use (default=0; 0 or 1 runs in serial).''')
@@ -66,4 +64,8 @@ def get_parser(description, epilog=None, config=True, dates=True, workers=True):
                        this node without submitting batch jobs), 'PBSCluster', or 'SLURMCluster'.
                        dask_jobqueue classes: https://jobqueue.dask.org/en/latest/api.html
                        -- LocalCluster: https://docs.dask.org/en/stable/deploying-python.html''')
+  
+  # Always add debug flag?
+  parser.add_argument('-debug', action='store_true',
+                      help='''Add printing statements for debugging purposes.''')
   return parser
