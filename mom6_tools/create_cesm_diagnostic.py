@@ -4,144 +4,122 @@
 Create directory and template yaml file for a new case to be processed using mom6_tools.
 '''
 import os, yaml
-from mom6_tools.DiagsCase import DiagsCase
 from mom6_tools.m6toolbox import cime_xmlquery
 from mom6_tools.cli import get_parser
 import socket
+from datetime import datetime
+from pathlib import Path
+
+def model_date(date):
+  return datetime.strptime(date, '%Y-%m-%d').date()
 
 def parse_args():
   parser = get_parser(description='''Create a new case to be processed using mom6_tools.''',
-                      config=True,
+                      config=False,
                       dates=False,
                       workers=False)
-  parser.add_argument('caseroot', type=str,
+  parser.add_argument('--caseroot', type=str, required=True,
                       help='''Path to the CASEROOT''')
-  parser.add_argument('shortname', type=str,
+  parser.add_argument('--shortname', type=str, required=True,
                       help='''A short name describing the experiment''')
-  parser.add_argument('-sd', '--start_date', type=str, default='0038-01-01',
-                      help='''Start year to compute averages. Default 0038-01-01''')
-  parser.add_argument('-ed', '--end_date', type=str, default='0059-01-01',
-                      help='''End year to compute averages. Default 0059-01-01''')
-  parser.add_argument('-p', '--proj_code', type=str, default='NCGD0011',
-                      help='''Project code. Default NCGD0011''')
-  parser.add_argument('-ce', '--conda_env', type=str, default='dev2',
-                      help='''Conda env to be used for running the scripts. Default dev2''')
-  parser.add_argument('-cl', '--cluster', type=str, default='casper',
-                      help='''Name of the cluster to run the scripts via batch jobs. Default casper, but cheyenne
-                      is also supported.''')
-  parser.add_argument('--cluster-class', type=str, default='PBSCluster',
-                      help='''Name of the dask cluster class to use. Default PBSCluster''')
+  parser.add_argument('--ocn_diag_root', type=str, default=None,
+                      help='''Path to store diagnostics output. Default is <output-dir>/ncfiles.''')
+  parser.add_argument('-sd', '--start-date', type=model_date, required=True,
+                      help='''Start date of the averaging window, written to the yaml Avg block.''')
+  parser.add_argument('-ed', '--end-date', type=model_date, required=True,
+                      help='''End date of the averaging window, written to the yaml Avg block.''')
+  parser.add_argument('-p', '--proj_code', type=str, required=True,
+                      help='''Project code for the PBS scripts.''')
+  parser.add_argument('-ce', '--conda_env', type=str, required = True,
+                      help='''Conda env to be used for running the scripts.''')
+  parser.add_argument('-q', '--queue', type=str, required = True,
+                      help='''PBS queue to submit the scripts to, e.g. casper.''')
+  parser.add_argument('--cluster-class', type=str, default=None,
+                      help='''Dask cluster class passed to each diagnostic, e.g. PBSCluster. Default is to leave
+                      it to the yaml Jobqueue: block.''')
+  parser.add_argument('--output-dir', type = str, default = ".",
+                      help = "Output directory for the config file and shell scripts.")
   return parser.parse_args()
 
 def main():
-  # Get options
   args = parse_args()
-  # construct a dict with essential info
-  case_config = {'Avg' : {'start_date' : args.start_date,
-                          'end_date' : args.end_date}}
-  case_config['Case'] = {'SNAME'   : args.shortname,
-                         'CASEROOT': args.caseroot}
+  
+  output_dir = Path(args.output_dir)
+  ocn_diag_root = args.ocn_diag_root or output_dir / "ncfiles"
+  os.makedirs(output_dir, exist_ok = True)
+  os.makedirs(ocn_diag_root, exist_ok = True)
+  
+  case_config = {'Case': {'CASEROOT': args.caseroot,
+                          'SNAME': args.shortname,
+                          'OCN_DIAG_ROOT': ocn_diag_root},
+                 'Avg': {'start_date': args.start_date,
+                         'end_date': args.end_date}}
 
-  # extract info from args
   proj_code = args.proj_code
-  cluster = args.cluster
-  cluster_class = args.cluster_class
+  queue = args.queue
   conda_env = args.conda_env
+  cluster_class = ''
+  if args.cluster_class:
+    cluster_class = f' --cluster-class {args.cluster_class}'
 
-  # Read in the yaml file
-  diag_config_yml = yaml.load(open(args.diag_config_yml_path,'r'), Loader=yaml.Loader)
-  case_config['Case']['OCN_DIAG_ROOT'] = diag_config_yml['Case']['OCN_DIAG_ROOT']
-
-  # Create the case instance
-  dcase = DiagsCase(case_config['Case'])
-  ocn_diag_root = dcase.ocn_diag_root
-  RUNDIR = cime_xmlquery(args.caseroot, 'RUNDIR')
-  DOUT_S_ROOT = cime_xmlquery(args.caseroot, 'DOUT_S_ROOT')
+  # Without a caseroot, write the template into the current directory.
   if args.debug:
-    print('RUNDIR:', RUNDIR)
-    print('DOUT_S_ROOT:', DOUT_S_ROOT)
-    print('Casename is:', dcase.casename)
-  # Update dict
-  #OCN_DIAG_ROOT = os.getcwd() +'/'+ str(dcase.casename) + '/ncfiles/'
-  #case_config['Case'].update({'RUNDIR' : RUNDIR})
-  #case_config['Case'].update({'DOUT_S_ROOT' : DOUT_S_ROOT})
-  case_config['Case'].update({'OCN_DIAG_ROOT' : ocn_diag_root})
-  if not os.path.isdir(dcase.casename):
-    
-    os.makedirs(dcase.casename, exist_ok=True)
+      print('RUNDIR:', cime_xmlquery(args.caseroot, 'RUNDIR'))
+      print('DOUT_S_ROOT:', cime_xmlquery(args.caseroot, 'DOUT_S_ROOT'))
 
-    make_yaml(dcase.casename, case_config)
-    # MOC
-    cmd = f'moc.py diag_config.yml -nw 6 --cluster-class {cluster_class} -fname .mom6.h_*.nc'
-    make_PBS_batch(dcase.casename, 'moc', cmd, proj_code, cluster, conda_env)
-    # PHT
-    cmd = f'poleward_heat_transport.py diag_config.yml -nw 6 --cluster-class {cluster_class}'
-    make_PBS_batch(dcase.casename, 'pht', cmd, proj_code, cluster, conda_env)
-    # section transports
-    cmd = 'section_transports.py diag_config.yml -save_ncfile'
-    make_PBS_batch(dcase.casename, 'transports', cmd, proj_code, cluster, conda_env)
-    # surface
-    cmd = f'surface.py diag_config.yml -nw 6 --cluster-class {cluster_class}'
-    make_PBS_batch(dcase.casename, 'surface', cmd, proj_code, cluster, conda_env)
-    # equatorial
-    cmd = f'equatorial_comparison.py diag_config.yml -nw 6 --cluster-class {cluster_class}'
-    make_PBS_batch(dcase.casename, 'equatorial', cmd, proj_code, cluster, conda_env)
-    # T&S @ vertical levels
-    cmd = f'TS_levels.py diag_config.yml -nw 6 --cluster-class {cluster_class}'
-    make_PBS_batch(dcase.casename, 'ts_levels', cmd, proj_code, cluster, conda_env)
-    # stats
-    cmd = 'stats.py diag_config.yml -ocean_stats -time_series'
-    make_PBS_batch(dcase.casename, 'stats', cmd, proj_code, cluster, conda_env)
-    # drift thetao
-    cmd = f'drift.py diag_config.yml thetao --drift -nw 6 --cluster-class {cluster_class}'
-    make_PBS_batch(dcase.casename, 'drift_thetao', cmd, proj_code, cluster, conda_env)
-    # drift so
-    cmd = f'drift.py diag_config.yml so --drift -nw 6 --cluster-class {cluster_class}'
-    make_PBS_batch(dcase.casename, 'drift_so', cmd, proj_code, cluster, conda_env)
-    # rms thetao
-    cmd = f'drift.py diag_config.yml thetao --rms -nw 6 --cluster-class {cluster_class}'
-    make_PBS_batch(dcase.casename, 'rms_thetao', cmd, proj_code, cluster, conda_env)
-    # rms so
-    cmd = f'drift.py diag_config.yml so --rms -nw 6 --cluster-class {cluster_class}'
-    make_PBS_batch(dcase.casename, 'rms_so', cmd, proj_code, cluster, conda_env)
-    # Create an ascii file to run a set of batch jobs
-    make_run_script(dcase.casename)
+  if not os.path.exists(output_dir / 'diag_config.yml'):
+
+    os.makedirs(os.path.join(output_dir / 'scripts'), exist_ok=True)
+
+    make_yaml(case_config, output_dir)
+    
+    cmd_dict = {
+      "moc": "moc.py diag_config.yml -nw 6 -fname .mom6.h_*.nc",
+      "pht": "poleward_heat_transport.py diag_config.yml -nw 6",
+      "transports": "section_transports.py diag_config.yml",
+      "surface": "surface.py diag_config.yml -nw 6",
+      "equatorial": "equatorial_comparison.py diag_config.yml -nw 6",
+      "ts_levels": "TS_levels.py diag_config.yml -nw 6",
+      "stats": "stats.py diag_config.yml -ocean_stats -time_series",
+      "drift_thetao": "drift.py diag_config.yml thetao --drift -nw 6",
+      "drift_so": "drift.py diag_config.yml so --drift -nw 6",
+      "rms_thetao": "drift.py diag_config.yml thetao --rms -nw 6",
+      "rms_so": "drift.py diag_config.yml so --rms -nw 6",
+    }
+    
+    for key, val in cmd_dict.items():
+      make_PBS_batch(output_dir, key, val, proj_code, queue, conda_env)
+    
+    make_run_script(output_dir, cmd_dict)
   else:
-    print('Directory {} already exists. \n'.format(dcase.casename))
+    print('{}/diag_config.yml already exists, not overwriting. \n'.format(output_dir))
 
   return
 
-def make_run_script(casename):
+def list_to_file(commands, output_file):
+  f = open(output_file, "w")
+  print(f"Writing {output_file}...")
+  f.write("#!/bin/bash\n\n")
+  for cmd in commands:
+    f.write(f"{cmd}\n")
+    
+  f.close()
+  os.chmod(output_file, 0o755)
+
+def make_run_script(output_dir, cmd_dict):
   """
   Create an ascii file to run a set of batch jobs.
   """
   print('Writing run_scripts.sh...')
-  # select job submition command based on machine
-  sname = socket.gethostname()
-  if 'cheyenne' in sname:
-    cmd = 'qsubcasper'
-  elif 'casper' in sname:
-    cmd = 'qsub'
-  else:
-    raise ValueError("This machine not supported")
 
-  f = open(casename+'/run_scripts.sh', 'w')
-  f.write(cmd + " scripts/moc.sh \n")
-  f.write(cmd + " scripts/pht.sh \n")
-  f.write(cmd + " scripts/transports.sh \n")
-  f.write(cmd + " scripts/surface.sh \n")
-  f.write(cmd + " scripts/equatorial.sh \n")
-  f.write(cmd + " scripts/ts_levels.sh \n")
-  f.write(cmd + " scripts/stats.sh \n")
-  f.write(cmd + " scripts/drift_thetao.sh \n")
-  f.write(cmd + " scripts/drift_so.sh \n")
-  f.write(cmd + " scripts/rms_thetao.sh \n")
-  f.write(cmd + " scripts/rms_so.sh \n")
-  f.close()
-  os.chmod(casename+'/run_scripts.sh', 0o755)
+  cmd_list = [f"qsub scripts/{key}.sh" for key in cmd_dict.keys()]
+  
+  list_to_file(cmd_list, output_dir / 'run_scripts.sh')
+  list_to_file(cmd_dict.values(), output_dir / "run_mom6_tools.sh")
+  
   return
 
-def make_PBS_batch(casename, diag,run_prog, proj_code, cluster, conda_env):
+def make_PBS_batch(casename, diag,run_prog, proj_code, queue, conda_env):
   """
   Create a PBS batch script with name given by diag and executes run_prog
   """
@@ -153,7 +131,7 @@ def make_PBS_batch(casename, diag,run_prog, proj_code, cluster, conda_env):
   f.write("#PBS -A {} \n".format(proj_code))
   f.write("#PBS -l select=1:ncpus=1:mem=4GB \n")
   f.write("#PBS -l walltime=02:00:00 \n")
-  f.write("#PBS -q {} \n".format(cluster))
+  f.write("#PBS -q {} \n".format(queue))
   f.write("#PBS -j oe \n")
   f.write("    \n")
   f.write("source ~/.bashrc      \n")
@@ -163,13 +141,13 @@ def make_PBS_batch(casename, diag,run_prog, proj_code, cluster, conda_env):
   f.close()
   return
 
-def make_yaml(casename, case_config):
+def make_yaml(case_config, output_dir):
   """
   Create a yaml file with key info.
   """
   print('Writing diag_config.yml...')
-  with open(casename+'/diag_config.yml', 'w') as file:
-    documents = yaml.dump(case_config, file)
+  with open(output_dir / 'diag_config.yml', 'w') as file:
+      yaml.dump(case_config, file, sort_keys=False)
 
   return
 
