@@ -105,8 +105,7 @@ def main():
   casename = dcase.casename
   label = dcase.label
 
-  z_stream    = dcase.get_fname('z')
-  static_file = dcase.get_fname('static')
+  z_stream = dcase.get_fname('z')
 
   # set avg dates
   if not args.start_date : args.start_date = dcase.start_date
@@ -156,8 +155,8 @@ def main():
   print('Longitude range (xh)    :', vo_mean.xh.values[0], '->', vo_mean.xh.values[-1])
 
   # --- Load model bathymetry along the transect ---
-  static = xr.open_dataset(static_file)
-  deptho = static['deptho'].sel(yh=lat_transect, method='nearest').sel(xh=slice(lon_min, lon_max))
+  grd = dcase.get_grid(xrformat=True)
+  deptho = grd['deptho'].sel(yh=lat_transect, method='nearest').sel(xh=slice(lon_min, lon_max))
 
   # --- Save to netCDF ---
   ds_out = vo_mean.to_dataset(name='vo')
