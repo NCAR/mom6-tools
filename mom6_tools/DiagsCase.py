@@ -6,7 +6,7 @@ from collections import namedtuple
 import xarray as xr
 from mom6_tools.MOM6grid import MOM6grid
 from mom6_tools.m6toolbox import cime_xmlquery, expand_path
-import dask
+import dask, netCDF4, cftime, glob
 
 
 DiagFileEntry = namedtuple('DiagFileEntry',
@@ -72,7 +72,8 @@ class DiagsCase(object,):
     get_fname(key)
         Returns the full path (glob pattern) of the history files for a given stream.
     get_grid(xrformat)
-        Returns a MOM6grid instance built from this case's static and geom files.
+        Returns a MOM6grid instance built from this case's static and geom files
+        (hist_dir/casename + the Fnames 'static'/'geom' suffixes, or the CESM defaults).
     create_png_dir(subdir)
         Creates and returns the directory used for PNG figures (independent of OCN_DIAG_ROOT).
     stage_dset(fields)
@@ -97,7 +98,10 @@ class DiagsCase(object,):
                 TS:            # optional; time series window (None: entire record)
                     start_date: ...
                     end_date: ...
-                Fnames: ...    # history file suffixes per stream, see get_fname
+                Fnames:        # history file suffixes per stream, see get_fname
+                    static: ...   # optional; grid file suffix used by get_grid (default: '.mom6.h.static.nc')
+                    geom: ...     # optional; grid file suffix used by get_grid (default: '.mom6.h.ocean_geometry.nc')
+                    ...           # other streams, e.g. z, native, sfc, rho2
                 Obs:           # optional; observational datasets to use for comparison
                     oce_cat: ...  # optional; path to the ocean catalogs for observational datasets (default is
                                     '/glade/campaign/cgd/oce/projects/CESM-MOM6/diagnostics/oce-catalogs/reference-datasets.yml')
@@ -190,8 +194,8 @@ class DiagsCase(object,):
         Parameters
         ----------
         key : str
-            Key into the yaml file's 'Fnames' section (e.g. 'native', 'static',
-            'geom', 'z', 'rho2').
+            Key into the yaml file's 'Fnames' section (e.g. 'native', 'z', 'rho2').
+            The 'static' and 'geom' entries are read by get_grid instead.
         """
         fnames = self.full_config.get('Fnames') or {}
         if key not in fnames:
@@ -201,6 +205,10 @@ class DiagsCase(object,):
     def get_grid(self, xrformat=None):
         """Returns a MOM6grid instance built from this case's static and geom files.
 
+        The files are `hist_dir`/`casename` + the suffixes given by the 'static'
+        and 'geom' keys of the yaml file's 'Fnames' section. If a key is missing,
+        the CESM default ('.mom6.h.static.nc' or '.mom6.h.ocean_geometry.nc') is used.
+
         Parameters
         ----------
         xrformat : boolean, optional
@@ -208,10 +216,11 @@ class DiagsCase(object,):
             an object-with-numpy-arrays grid and an xarray-Dataset grid from the
             same case).
         """
-        static_file = self.get_fname('static')
-        geom_file = self.get_fname('geom')
+        prefix = os.path.join(self.hist_dir, self.casename)
+        static_file = prefix + self.get_value('static', 'Fnames', '.mom6.h.static.nc')
+        geom_file = prefix + self.get_value('geom', 'Fnames', '.mom6.h.ocean_geometry.nc')
         return MOM6grid(static_file, geom_file,
-                         xrformat=self.xrformat if xrformat is None else xrformat)
+                        xrformat=self.xrformat if xrformat is None else xrformat)
 
     def get_value(self, var, section='Case', default=None):
         """ Returns the value of a variable in yaml config file.

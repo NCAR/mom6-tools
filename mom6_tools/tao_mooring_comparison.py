@@ -51,10 +51,8 @@ def driver(args):
 
     # file streams
     args.monthly = dcase.get_fname('z')
-    args.static = dcase.get_fname('static')
     print('Casename is:', args.casename)
     print('Monthly file is:', args.monthly)
-    print('Static file is:', args.static)
     print('Number of workers: ', nw)
 
     # set avg dates
