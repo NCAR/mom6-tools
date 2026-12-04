@@ -69,7 +69,8 @@ def driver(args):
   parallel, cluster, client = get_cluster(args.number_of_workers, args=args,
                                           config=dcase.jobqueue_config)
 
-  print('Reading {} dataset...'.format(dcase.get_fname('native')))
+  native = dcase.get_fname('native', args.start_date, args.end_date)
+  print('Reading {} dataset...'.format(native))
   startTime = datetime.now()
 
   def preprocess1(ds):
@@ -77,7 +78,7 @@ def driver(args):
     variables = ['hfds','PRCmE', 'time_bnds']
     return ds[variables]
 
-  ds1 = xr.open_mfdataset(dcase.get_fname('native'), parallel=parallel)
+  ds1 = xr.open_mfdataset(native, parallel=parallel)
 
   ds1 = preprocess1(ds1)
 
@@ -86,7 +87,7 @@ def driver(args):
     variables = ['tos', 'sos', 'time_bnds']
     return ds[variables]
 
-  ds2 = xr.open_mfdataset(dcase.get_fname('native'), parallel=parallel)
+  ds2 = xr.open_mfdataset(native, parallel=parallel)
 
   ds2 = preprocess2(ds2)
 

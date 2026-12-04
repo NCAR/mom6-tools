@@ -67,9 +67,13 @@ def driver(args):
     jobqueue_config = dcase.jobqueue_config
     casename = dcase.casename
 
-    file_pattern = dcase.get_fname('native')
     if not args.start_date: args.start_date = dcase.start_date
     if not args.end_date: args.end_date = dcase.end_date
+    # the data are only subset in time below when both dates are set
+    if args.start_date and args.end_date:
+      file_pattern = dcase.get_fname('native', args.start_date, args.end_date)
+    else:
+      file_pattern = dcase.get_fname('native')
     args.label = dcase.label
 
     # Use OCN_DIAG_ROOT / PNG conventions from DiagsCase for output directories

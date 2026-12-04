@@ -60,8 +60,11 @@ def main():
   if not args.start_date : args.start_date = dcase.start_date
   if not args.end_date : args.end_date = dcase.end_date
 
+  # annual means are computed before selecting by date: keep the whole last year
+  fend = f"{str(args.end_date)[:4]}-12-31" if args.end_date else None
+
   # file names are provided via yaml
-  args.sigma2 = dcase.get_fname('rho2')
+  args.sigma2 = dcase.get_fname('rho2', args.start_date, fend)
   args.label = dcase.label
 
   # read grid info
