@@ -17,6 +17,146 @@ DiagFieldEntry = namedtuple('DiagFieldEntry',
                     ("module_name", "output_name", "time_sampling", "reduction_method",
                      "regional_section", "packing"))
 
+def filter_by_date(fpaths, start_date=None, end_date=None, key=''):
+    """Returns the files in `fpaths` with data in [start_date, end_date], sorted by name.
+
+    If start_date and/or end_date are given, only files with data in
+    [start_date, end_date] are returned; ds.sel(time=slice(start_date, end_date))
+    still needs to be applied afterwards. No files are opened: files are selected
+    by the date at the end of their names (.YYYY.nc, .YYYY-MM.nc or .YYYY-MM-DD.nc,
+    optionally followed by a tile number such as .nc.0003), taken as the start of
+    each file's period:
+
+    * files starting within [start_date, end_date] are kept;
+    * the file just before the first kept one is also kept, since it may start
+      before start_date but still contain data after it (it is not added when
+      the first kept file starts exactly on start_date).
+
+    Before selection:
+
+    * if no file name has a date, all files are returned unfiltered;
+    * otherwise, files whose names have no date are excluded;
+    * if files of different frequencies overlap (e.g. .YYYY-MM.nc and .YYYY.nc
+      for the same year), the coarser ones are excluded, since sorted names put
+      finer files before the coarser file for the same period.
+
+    No check is made for gaps in the data, such as missing files in a run of a
+    single frequency, or finer files covering only part of a coarser file's
+    period (e.g. .YYYY-02.nc to .YYYY-12.nc with .YYYY.nc, where the rest of that
+    period is lost). xarray does not check for gaps either.
+
+    A start_date after the last file's start, an end_date before the first file's
+    start, or a range that falls within a single file's period (no file starts
+    inside it) raises FileNotFoundError.
+
+    Parameters
+    ----------
+    fpaths : list of str
+        Paths of the files to select from.
+    start_date, end_date : str, datetime.date or cftime.datetime, optional
+        Bounds of the time range, as 'YYYY-MM-DD' strings or date objects.
+        None (default) means no bound on that side; if both are None, all
+        files are returned (after the exclusions above).
+    key : str, optional
+        Name used in warning and error messages (e.g. the stream or section).
+
+    Returns
+    -------
+    list of str
+        Paths of the selected files, sorted by name.
+
+    Raises
+    ------
+    ValueError
+        If start_date is the same as or after end_date.
+    FileNotFoundError
+        If `fpaths` is empty, the time range lies outside the files' dates,
+        or no file starts within the time range.
+    """
+    fpaths = sorted(fpaths)
+    if not fpaths:
+        raise FileNotFoundError(f"No files given for '{key}'")
+
+    # Date token at the end of CESM history file names, e.g. .0006.nc (yearly),
+    # .0006-01.nc (monthly) or .0006-01-01.nc (daily/multi-day), optionally followed
+    # by a tile number (e.g. .0006-01.nc.0003 for section transport files).
+    date_re = re.compile(r'\.(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?\.nc(?:\.\d+)?$')
+
+    def fname_date(path):
+        """(year, month, day) start date in a file name, or None if there is none."""
+        date_m = date_re.search(os.path.basename(path))
+        if date_m is None:
+            return None
+        y, m, d = date_m.groups()
+        return (int(y), int(m) if m else 1, int(d) if d else 1)
+
+    file_dates = [fname_date(f) for f in fpaths]
+
+    # Check if some or all files have no date token in their names
+    if not any(file_dates):
+        log.warning(f"All files for '{key}' have no date token in their names; including all files.")
+        return fpaths
+    if not all(file_dates):
+        log.warning(f"Some files for '{key}' have no date token in their names; excluding those files.")
+        fpaths = [f for f, d in zip(fpaths, file_dates) if d is not None]
+        file_dates = [d for d in file_dates if d is not None]
+
+    # Check if files have mixed frequencies (e.g. monthly and yearly) and select files with the finer frequency only.
+    if any(b <= a for a, b in zip(file_dates[:-1], file_dates[1:])):
+        log.warning(f"Files for '{key}' have mixed frequencies; files with coarser frequency are excluded.")
+        fpaths = [f for i, f in enumerate(fpaths) if i == 0 or file_dates[i] > file_dates[i-1]]
+        file_dates = [d for i, d in enumerate(file_dates) if i == 0 or d > file_dates[i-1]]
+
+    if isinstance(start_date, (cftime.datetime, datetime.date)):
+        start_date = cftime.datetime(start_date.year, start_date.month, start_date.day)
+    elif isinstance(start_date, str):
+        start_date = cftime.datetime.strptime(start_date, "%Y-%m-%d")
+    else:
+        start_date = None
+        sd = None
+        log.warning("start_date is None or not a valid type; no lower bound on file selection.")
+
+    if isinstance(end_date, (cftime.datetime, datetime.date)):
+        end_date = cftime.datetime(end_date.year, end_date.month, end_date.day)
+    elif isinstance(end_date, str):
+        end_date = cftime.datetime.strptime(end_date, "%Y-%m-%d")
+    else:
+        end_date = None
+        ed = None
+        log.warning("end_date is None or not a valid type; no upper bound on file selection.")
+
+    if start_date is None and end_date is None:
+        return fpaths
+
+    if start_date is not None:
+        sd = (start_date.year, start_date.month, start_date.day)
+        if sd > file_dates[-1]:
+            raise FileNotFoundError(f"start_date {start_date} is after the last file's start date {file_dates[-1]}")
+    if end_date is not None:
+        ed = (end_date.year, end_date.month, end_date.day)
+        if ed < file_dates[0]:
+            raise FileNotFoundError(f"end_date {end_date} is before the first file's start date {file_dates[0]}")
+    if (sd is not None and ed is not None) and (sd >= ed):
+        raise ValueError(f"start_date {start_date} is the same or after end_date {end_date}")
+
+    fname = []
+    # Select files whose start date is within the range
+    for f, d in zip(fpaths, file_dates):
+        if (sd is None or d >= sd) and (ed is None or d <= ed):
+            fname.append(f)
+
+    if not fname:
+        # This check skips the marginal case where start_date and end_date fall within a single file's period
+        raise FileNotFoundError(f"No files found for '{key}' in the time range {start_date} to {end_date}")
+
+    # If first file is not the first in the list, add one more file before start_time
+    if fname[0] != fpaths[0] and fname_date(fname[0]) != sd:
+        prev_file = fpaths[fpaths.index(fname[0]) - 1]
+        fname.insert(0, prev_file)
+
+    return fname
+
+
 class DiagsCase(object,):
     """ CESM case manager. Provides methods to get the values of CESM case parameters,
         to parse case files such as diag_table, and to generate datasets from history
@@ -192,33 +332,9 @@ class DiagsCase(object,):
         """Returns a sorted list of the history files for a given stream, i.e. the
         files matching `hist_dir`/`casename` + `full_config['Fnames'][key]`.
 
-        If start_date and/or end_date are given, only files with data in
-        [start_date, end_date] are returned; ds.sel(time=slice(start_date, end_date))
-        still needs to be applied afterwards. No files are opened: files are selected
-        by the date at the end of their names (.YYYY.nc, .YYYY-MM.nc or .YYYY-MM-DD.nc),
-        taken as the start of each file's period:
-
-        * files starting within [start_date, end_date] are kept;
-        * the file just before the first kept one is also kept, since it may start
-          before start_date but still contain data after it (it is not added when
-          the first kept file starts exactly on start_date).
-
-        Before selection:
-
-        * if no file name has a date, all files are returned unfiltered;
-        * otherwise, files whose names have no date are excluded;
-        * if files of different frequencies overlap (e.g. .YYYY-MM.nc and .YYYY.nc
-          for the same year), the coarser ones are excluded, since sorted names put
-          finer files before the coarser file for the same period.
-
-        No check is made for gaps in the data, such as missing files in a run of a
-        single frequency, or finer files covering only part of a coarser file's
-        period (e.g. .YYYY-02.nc to .YYYY-12.nc with .YYYY.nc, where the rest of that
-        period is lost). xarray does not check for gaps either.
-
-        A start_date after the last file's start, an end_date before the first file's
-        start, or a range that falls within a single file's period (no file starts
-        inside it) raises FileNotFoundError.
+        Files are selected with filter_by_date, by the date at the end of their
+        names; see filter_by_date for the details. No files are opened, so
+        ds.sel(time=slice(start_date, end_date)) still needs to be applied afterwards.
 
         Parameters
         ----------
@@ -228,7 +344,7 @@ class DiagsCase(object,):
         start_date, end_date : str, datetime.date or cftime.datetime, optional
             Bounds of the time range, as 'YYYY-MM-DD' strings or date objects.
             None (default) means no bound on that side; if both are None, all
-            matching files are returned (after the exclusions above).
+            matching files are returned (after the exclusions in filter_by_date).
 
         Returns
         -------
@@ -252,83 +368,7 @@ class DiagsCase(object,):
         if not fpaths:
             raise FileNotFoundError(f"No files found for stream '{key}' in {self.hist_dir} matching {self.casename + fnames[key]}")
 
-        # Date token at the end of CESM history file names, e.g. .0006.nc (yearly),
-        # .0006-01.nc (monthly) or .0006-01-01.nc (daily/multi-day).
-        date_re = re.compile(r'\.(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?\.nc$')
-
-        def fname_date(path):
-            """(year, month, day) start date in a file name, or None if there is none."""
-            date_m = date_re.search(os.path.basename(path))
-            if date_m is None:
-                return None
-            y, m, d = date_m.groups()
-            return (int(y), int(m) if m else 1, int(d) if d else 1)
-
-        file_dates = [fname_date(f) for f in fpaths]
-
-        # Check if some or all files have no date token in their names
-        if not any(file_dates):
-            log.warning(f"All files for stream '{key}' have no date token in their names; including all files.")
-            return fpaths
-        if not all(file_dates):
-            log.warning(f"Some files for stream '{key}' have no date token in their names; excluding those files.")
-            fpaths = [f for f, d in zip(fpaths, file_dates) if d is not None]
-            file_dates = [d for d in file_dates if d is not None]
-
-        # Check if files have mixed frequencies (e.g. monthly and yearly) and select files with the finer frequency only.
-        if any(b <= a for a, b in zip(file_dates[:-1], file_dates[1:])):
-            log.warning(f"Files for stream '{key}' have mixed frequencies; files with coarser frequency are excluded.")
-            fpaths = [f for i, f in enumerate(fpaths) if i == 0 or file_dates[i] > file_dates[i-1]]
-            file_dates = [d for i, d in enumerate(file_dates) if i == 0 or d > file_dates[i-1]]
-
-        if isinstance(start_date, (cftime.datetime, datetime.date)):
-            start_date = cftime.datetime(start_date.year, start_date.month, start_date.day)
-        elif isinstance(start_date, str):
-            start_date = cftime.datetime.strptime(start_date, "%Y-%m-%d")
-        else:
-            start_date = None
-            sd = None
-            log.warning("start_date is None or not a valid type; no lower bound on file selection.")
-
-        if isinstance(end_date, (cftime.datetime, datetime.date)):
-            end_date = cftime.datetime(end_date.year, end_date.month, end_date.day)
-        elif isinstance(end_date, str):
-            end_date = cftime.datetime.strptime(end_date, "%Y-%m-%d")
-        else:
-            end_date = None
-            ed = None
-            log.warning("end_date is None or not a valid type; no upper bound on file selection.")
-
-        if start_date is None and end_date is None:
-            return fpaths
-
-        if start_date is not None:
-            sd = (start_date.year, start_date.month, start_date.day)
-            if sd > file_dates[-1]:
-                raise FileNotFoundError(f"start_date {start_date} is after the last file's start date {file_dates[-1]}")
-        if end_date is not None:
-            ed = (end_date.year, end_date.month, end_date.day)
-            if ed < file_dates[0]:
-                raise FileNotFoundError(f"end_date {end_date} is before the first file's start date {file_dates[0]}")
-        if (sd is not None and ed is not None) and (sd >= ed):
-            raise ValueError(f"start_date {start_date} is the same or after end_date {end_date}")
-
-        fname = []
-        # Select files whose start date is within the range
-        for f, d in zip(fpaths, file_dates):
-            if (sd is None or d >= sd) and (ed is None or d <= ed):
-                fname.append(f)
-
-        if not fname:
-            # This check skips the marginal case where start_date and end_date fall within a single file's period
-            raise FileNotFoundError(f"No files found for stream '{key}' in the time range {start_date} to {end_date}")
-
-        # If first file is not the first in the list, add one more file before start_time
-        if fname[0] != fpaths[0] and fname_date(fname[0]) != sd:
-            prev_file = fpaths[fpaths.index(fname[0]) - 1]
-            fname.insert(0, prev_file)
-
-        return fname
+        return filter_by_date(fpaths, start_date, end_date, key=key)
 
     def get_grid(self, xrformat=None):
         """Returns a MOM6grid instance built from this case's static and geom files.
