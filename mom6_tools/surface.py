@@ -60,8 +60,8 @@ def driver(args):
   # set avg dates + other params
   if not args.start_date : args.start_date = dcase.start_date
   if not args.end_date : args.end_date = dcase.end_date
-  args.sfc = dcase.get_fname('sfc')
-  args.native = dcase.get_fname('native')
+  args.sfc = dcase.get_fname('sfc', args.start_date, args.end_date)
+  args.native = dcase.get_fname('native', args.start_date, args.end_date)
   args.label = dcase.label
   args.savefigs = dcase.savefigs
 

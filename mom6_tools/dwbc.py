@@ -105,11 +105,11 @@ def main():
   casename = dcase.casename
   label = dcase.label
 
-  z_stream = dcase.get_fname('z')
-
   # set avg dates
   if not args.start_date : args.start_date = dcase.start_date
   if not args.end_date : args.end_date = dcase.end_date
+
+  z_stream = dcase.get_fname('z', args.start_date, args.end_date)
 
   print('Casename   :', casename)
   print('Date range :', args.start_date, '->', args.end_date)

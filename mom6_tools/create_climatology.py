@@ -127,7 +127,9 @@ def main():
 
     # Read in the yaml file and create the case instance
     dcase = DiagsCase(args.config_yml)
-    stream = dcase.get_fname(fname)
+    start_date = args.start_date or dcase.start_date
+    end_date = args.end_date or dcase.end_date
+    stream = dcase.get_fname(fname, start_date, end_date)
 
     if not args.basin : args.basin = dcase.basin_file
     # Resolve before os.chdir(climo_path) below; the notebook treats '' (not None) as unset
@@ -185,9 +187,6 @@ def main():
 
     else:
       print("The variable is not an empty string.")
-
-      start_date = args.start_date or dcase.start_date
-      end_date = args.end_date or dcase.end_date
 
       print(f'Processing data from {start_date} to {end_date}')
 
