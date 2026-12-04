@@ -147,7 +147,7 @@ def main():
       print("The variable is an empty string. Processing all variables in {}".format(stream))
 
       # Select all files that contain 'native' in their name
-      file = glob.glob(stream)[0]
+      file = stream[0]
 
       if args.debug:
         print(f'file: {file}')

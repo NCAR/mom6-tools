@@ -6,7 +6,7 @@ from collections import namedtuple
 import xarray as xr
 from mom6_tools.MOM6grid import MOM6grid
 from mom6_tools.m6toolbox import cime_xmlquery, expand_path
-import dask, netCDF4, cftime, glob
+import dask, cftime, datetime, glob
 
 
 DiagFileEntry = namedtuple('DiagFileEntry',
@@ -69,8 +69,9 @@ class DiagsCase(object,):
         Returns the value of a variable defined in yaml config file.
     get_path(var, section='Case', default=None)
         Same as get_value, with $VARS and ~ expanded (for path variables).
-    get_fname(key)
-        Returns the full path (glob pattern) of the history files for a given stream.
+    get_fname(key, start_date=None, end_date=None)
+        Returns a sorted list of the history files for a given stream, optionally
+        limited to files with data between start_date and end_date.
     get_grid(xrformat)
         Returns a MOM6grid instance built from this case's static and geom files
         (hist_dir/casename + the Fnames 'static'/'geom' suffixes, or the CESM defaults).
@@ -187,20 +188,117 @@ class DiagsCase(object,):
             print("WARNING: 'oce_cat' must be under 'Obs'; the value found elsewhere is ignored. "
                   f"Using oce_cat = {self.oce_cat}")
 
-    def get_fname(self, key):
-        """Returns the full path (glob pattern) of the history files for a given
-        stream, i.e. `hist_dir`/`casename` + `full_config['Fnames'][key]`.
+    def get_fname(self, key, start_date=None, end_date=None):
+        """Returns a sorted list of the history files for a given stream, i.e. the
+        files matching `hist_dir`/`casename` + `full_config['Fnames'][key]`.
+
+        If start_date and/or end_date are given, only files with data in
+        [start_date, end_date] are returned; ds.sel(time=slice(start_date, end_date))
+        still needs to be applied afterwards. No files are opened: files are selected
+        by the date at the end of their names (.YYYY.nc, .YYYY-MM.nc or .YYYY-MM-DD.nc),
+        taken as the start of each file's period:
+
+        * files starting within [start_date, end_date] are kept;
+        * the file just before the first kept one is also kept, since it may start
+          before start_date but still contain data after it (it is not added when
+          the first kept file starts exactly on start_date);
+        * files whose names have no such date are always kept.
+
+        A range that falls within a single file's period (no file starts inside it),
+        or that lies entirely before or after the run, raises FileNotFoundError.
 
         Parameters
         ----------
         key : str
             Key into the yaml file's 'Fnames' section (e.g. 'native', 'z', 'rho2').
             The 'static' and 'geom' entries are read by get_grid instead.
+        start_date, end_date : str, datetime.date or cftime.datetime, optional
+            Bounds of the time range, as 'YYYY-MM-DD' strings or date objects.
+            None (default) means no bound on that side; if both are None, all
+            matching files are returned.
+
+        Returns
+        -------
+        list of str
+            Full paths of the selected files, sorted by name.
+
+        Raises
+        ------
+        KeyError
+            If `key` is not in the Fnames section.
+        ValueError
+            If start_date is the same as or after end_date.
+        FileNotFoundError
+            If no files match the pattern, or no file starts within the time range.
         """
         fnames = self.full_config.get('Fnames') or {}
         if key not in fnames:
             raise KeyError(f"'{key}' not found in the Fnames section of diag_config.yml")
-        return os.path.join(self.hist_dir, self.casename + fnames[key])
+        fpaths = sorted(glob.glob(os.path.join(self.hist_dir, self.casename + fnames[key])))
+        if not fpaths:
+            raise FileNotFoundError(f"No files found for stream '{key}' in {self.hist_dir} matching {self.casename + fnames[key]}")
+
+        if isinstance(start_date, (cftime.datetime, datetime.date)):
+            start_date = cftime.datetime(start_date.year, start_date.month, start_date.day)
+        elif isinstance(start_date, str):
+            start_date = cftime.datetime.strptime(start_date, "%Y-%m-%d")
+        else:
+            start_date = None
+            print("WARNING: start_date is None or not a valid type; no lower bound on file selection.")
+
+        if isinstance(end_date, (cftime.datetime, datetime.date)):
+            end_date = cftime.datetime(end_date.year, end_date.month, end_date.day)
+        elif isinstance(end_date, str):
+            end_date = cftime.datetime.strptime(end_date, "%Y-%m-%d")
+        else:
+            end_date = None
+            print("WARNING: end_date is None or not a valid type; no upper bound on file selection.")
+
+        if start_date is None and end_date is None:
+            return fpaths
+        elif start_date is None:
+            s = None
+            e = (end_date.year, end_date.month, end_date.day)
+        elif end_date is None:
+            s = (start_date.year, start_date.month, start_date.day)
+            e = None
+        else:
+            s = (start_date.year, start_date.month, start_date.day)
+            e = (end_date.year, end_date.month, end_date.day)
+            if s >= e:
+                raise ValueError(f"start_date {start_date} is the same or after end_date {end_date}")
+
+        # Date token at the end of CESM history file names, e.g. .0006.nc (yearly),
+        # .0006-01.nc (monthly) or .0006-01-01.nc (daily/multi-day).
+        date_re = re.compile(r'\.(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?\.nc$')
+
+        def fname_date(path):
+            """(year, month, day) start date in a file name, or None if there is none."""
+            date_m = date_re.search(os.path.basename(path))
+            if date_m is None:
+                return None
+            y, m, d = date_m.groups()
+            return (int(y), int(m) if m else 1, int(d) if d else 1)
+
+        fname = []
+        # Select files whose start date is within the range, or have no date token.
+        for f in fpaths:
+            file_date = fname_date(f)
+            if file_date is None:
+                fname.append(f)
+            elif (s is None or file_date >= s) and (e is None or file_date <= e):
+                fname.append(f)
+
+        if not fname:
+            # This check skips the marginal case where start_date and end_date fall within a single file's period,
+            raise FileNotFoundError(f"No files found for stream '{key}' in the time range {start_date} to {end_date}")
+
+        # If first file is not the first in the list, add one more file before start_time
+        if fname[0] != fpaths[0] and fname_date(fname[0]) != s:
+            prev_file = fpaths[fpaths.index(fname[0]) - 1]
+            fname.insert(0, prev_file)
+
+        return fname
 
     def get_grid(self, xrformat=None):
         """Returns a MOM6grid instance built from this case's static and geom files.
