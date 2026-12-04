@@ -7,16 +7,14 @@ Functions used to calculate the drift of scalars within defined regions and glob
 import xarray as xr
 import numpy as np
 import matplotlib.pyplot as plt
-from mom6_tools.ClimoGenerator import ClimoGenerator
 from mom6_tools.m6toolbox import genBasinMasks, add_global_attrs, weighted_temporal_mean
-from mom6_tools.m6toolbox import cime_xmlquery, check_vertical_levels
-from mom6_tools.m6plot import ztplot, plot_stats_da, xyplot
-from mom6_tools.MOM6grid import MOM6grid
+from mom6_tools.m6toolbox import check_vertical_levels
+from mom6_tools.m6plot import ztplot
 from mom6_tools.DiagsCase import DiagsCase
 from datetime import datetime
 from mom6_tools.jobqueue import add_jobqueue_args, get_cluster, release_workers
 from collections import OrderedDict
-import yaml, os, intake, nc_time_axis, warnings
+import os, intake, dask, nc_time_axis
 
 try: import argparse
 except: raise Exception('This version of python is not new enough. python 2.7 or newer is required.')
@@ -128,7 +126,7 @@ def HorizontalMeanRmse_da(var, dims=('yh', 'xh'), weights=None, basins=None, deb
       out = stack_regions(rmask_od, dim=basins.dims[0])
       if debug: print(out)
 
-    return out.compute()
+    return out
 
 def HorizontalMeanDiff_da(var, dims=('yh', 'xh'), weights=None, basins=None, debug=False):
   """
@@ -208,7 +206,7 @@ def HorizontalMeanDiff_da(var, dims=('yh', 'xh'), weights=None, basins=None, deb
       out = stack_regions(rmask_od, dim=basins.dims[0])
       if debug: print(out)
 
-    return out.compute()
+    return out
 
 def stack_regions(rmask_od, dim):
   '''
@@ -688,19 +686,26 @@ def horizontal_mean_diff_rms(grd, dcase, basins, args, obs, jobqueue_config=None
     # Horizontal Mean difference (model - obs)
     description = 'Horizontal Mean drift for {}'.format(var)
     print('\n {}...'.format(description))
-    startTime = datetime.now()
     vname = '{}_drift'.format(var)
     drift = HorizontalMeanDiff_da(diff,weights=area3d_masked, basins=basins3d, debug=args.debug).rename(vname)
-    print('Time elasped: ', datetime.now() - startTime)
 
   if args.rms:
     # Horizontal Mean rms (model - obs)
     description = 'Horizontal RMSE for {}'.format(var)
     print('\n {}...'.format(description))
-    startTime = datetime.now()
     vname = '{}_rms'.format(var)
     rms = HorizontalMeanRmse_da(diff,weights=area3d_masked, basins=basins3d, debug=args.debug).rename(vname)
-    print('Time elasped: ', datetime.now() - startTime)
+
+  # compute all regions, drift and rms together: one pass over the model output
+  print('\n Computing...')
+  startTime = datetime.now()
+  if args.drift and args.rms:
+    drift, rms = dask.compute(drift, rms)
+  elif args.drift:
+    drift = drift.compute()
+  elif args.rms:
+    rms = rms.compute()
+  print('Time elasped: ', datetime.now() - startTime)
 
   release_workers(parallel, cluster, client)
 
