@@ -587,8 +587,8 @@ def extract_time_series(fname, variables, area, args, jobqueue_config=None):
    Parameters
   ----------
 
-  fname : str
-    Full path (glob pattern) of the history files to be processed.
+  fname : str or list of str
+    History files to be processed: a glob pattern or a list of paths (e.g. from DiagsCase.get_fname).
 
   variables : str
     List of variables to be processed.
@@ -651,8 +651,8 @@ def xystats(fname, variables, grd, basins, args, jobqueue_config=None):
    Parameters
   ----------
 
-  fname : str
-    Full path (glob pattern) of the history files to be processed.
+  fname : str or list of str
+    History files to be processed: a glob pattern or a list of paths (e.g. from DiagsCase.get_fname).
 
   variables : str
     List of variables to be processed.
