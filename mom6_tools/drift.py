@@ -7,16 +7,14 @@ Functions used to calculate the drift of scalars within defined regions and glob
 import xarray as xr
 import numpy as np
 import matplotlib.pyplot as plt
-from mom6_tools.ClimoGenerator import ClimoGenerator
 from mom6_tools.m6toolbox import genBasinMasks, add_global_attrs, weighted_temporal_mean
-from mom6_tools.m6toolbox import cime_xmlquery, check_vertical_levels
-from mom6_tools.m6plot import ztplot, plot_stats_da, xyplot
-from mom6_tools.MOM6grid import MOM6grid
+from mom6_tools.m6toolbox import check_vertical_levels
+from mom6_tools.m6plot import ztplot
 from mom6_tools.DiagsCase import DiagsCase
 from datetime import datetime
 from mom6_tools.jobqueue import add_jobqueue_args, get_cluster, release_workers
 from collections import OrderedDict
-import yaml, os, intake, nc_time_axis, warnings
+import os, intake, dask, nc_time_axis
 
 try: import argparse
 except: raise Exception('This version of python is not new enough. python 2.7 or newer is required.')
@@ -95,7 +93,7 @@ def HorizontalMeanRmse_da(var, dims=('yh', 'xh'), weights=None, basins=None, deb
       total_weights = weights.sum(dim=dims)
       if debug: print('total weights is:', total_weights.values)
       out = rms_da(var, weights=weights, weights_sum=total_weights)
-      if debug: print('rmse is:', out.values)
+      if debug: print('rms is:', out)
 
     else:
       # regional reduction
@@ -123,17 +121,10 @@ def HorizontalMeanRmse_da(var, dims=('yh', 'xh'), weights=None, basins=None, deb
         total_weights = tmp_weights.sum(dim=dims)
         if debug: print('total weights is:', total_weights.values)
         rmask_od[str(reg.values)] = rms_da(var, weights=tmp_weights, weights_sum=total_weights)
-
         if debug: print('rms is:', rmask_od[str(reg.values)])
-      # create DataArray to store output
-      out = xr.DataArray(np.zeros((len(basins.region), var.shape[0], var.shape[1])),
-                         dims=(basins.dims[0], var.dims[0], var.dims[1]),
-                         coords={basins.dims[0]:list(rmask_od.keys()),
-                                 var.dims[0]: var.time,
-                                 var.dims[1]: var.z_l})
+
+      out = stack_regions(rmask_od, dim=basins.dims[0])
       if debug: print(out)
-      for i, rmask_field in enumerate(rmask_od.values()):
-        out.values[i,:,:] = rmask_field
 
     return out
 
@@ -208,19 +199,26 @@ def HorizontalMeanDiff_da(var, dims=('yh', 'xh'), weights=None, basins=None, deb
         # select weights to where region3d is one
         tmp_weights = weights.where(region3d == 1.0)
         total_weights = tmp_weights.sum(dim=dims)
+        if debug: print('total weights is:', total_weights.values)
         rmask_od[str(reg.values)] = mean_da(var, dims, weights=tmp_weights, weights_sum=total_weights)
         if debug: print('horizontal mean is:', rmask_od[str(reg.values)])
-      # create dataArray to store rmask_od
-      out = xr.DataArray(np.zeros((len(basins.region), var.shape[0], var.shape[1])),
-                         dims=(basins.dims[0], var.dims[0], var.dims[1]),
-                         coords={basins.dims[0]:list(rmask_od.keys()),
-                                 var.dims[0]: var.time,
-                                 var.dims[1]: var.z_l})
 
-    for i, rmask_field in enumerate(rmask_od.values()):
-      out.values[i,:,:] = rmask_field
+      out = stack_regions(rmask_od, dim=basins.dims[0])
+      if debug: print(out)
 
     return out
+
+def stack_regions(rmask_od, dim):
+  '''
+  Stack the regional results in rmask_od (region name -> DataArray) along a new
+  dimension dim, without computing them. Assigning each region into a numpy array
+  instead would compute each one separately, reading all the input data once per
+  region.
+  '''
+  out = xr.concat(list(rmask_od.values()), dim=dim, coords='minimal', compat='override')
+  out[dim] = list(rmask_od.keys())
+  out.attrs = {}
+  return out
 
 def min_da(da, dims=('yh', 'xh')):
   """
@@ -688,19 +686,26 @@ def horizontal_mean_diff_rms(grd, dcase, basins, args, obs, jobqueue_config=None
     # Horizontal Mean difference (model - obs)
     description = 'Horizontal Mean drift for {}'.format(var)
     print('\n {}...'.format(description))
-    startTime = datetime.now()
     vname = '{}_drift'.format(var)
     drift = HorizontalMeanDiff_da(diff,weights=area3d_masked, basins=basins3d, debug=args.debug).rename(vname)
-    print('Time elasped: ', datetime.now() - startTime)
 
   if args.rms:
     # Horizontal Mean rms (model - obs)
     description = 'Horizontal RMSE for {}'.format(var)
     print('\n {}...'.format(description))
-    startTime = datetime.now()
     vname = '{}_rms'.format(var)
     rms = HorizontalMeanRmse_da(diff,weights=area3d_masked, basins=basins3d, debug=args.debug).rename(vname)
-    print('Time elasped: ', datetime.now() - startTime)
+
+  # compute all regions, drift and rms together: one pass over the model output
+  print('\n Computing...')
+  startTime = datetime.now()
+  if args.drift and args.rms:
+    drift, rms = dask.compute(drift, rms)
+  elif args.drift:
+    drift = drift.compute()
+  elif args.rms:
+    rms = rms.compute()
+  print('Time elasped: ', datetime.now() - startTime)
 
   release_workers(parallel, cluster, client)
 
