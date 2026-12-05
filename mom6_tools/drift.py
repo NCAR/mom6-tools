@@ -41,7 +41,11 @@ def options():
                       help='''Name of the WOA product in the oce-catalog to compare against.  \
                               Default is to use the value set in Obs:WOA in diag_config_yml_path  \
                               (woa-2018-tx2_3v2-annual-all if not set)''')
-  parser.add_argument('-debug',   help='''Add priting statements for debugging purposes''', action="store_true")
+  parser.add_argument('--monthly', action=argparse.BooleanOptionalAction, default=None,
+                      help='''Use monthly model output (--monthly) or annual means weighted by days \
+                              in each month (--no-monthly). Default is set by TS: annual_mean in \
+                              diag_config_yml_path (annual means if not set).''')
+  parser.add_argument('-debug', help='''Add priting statements for debugging purposes''', action="store_true")
   add_jobqueue_args(parser)
   cmdLineArgs = parser.parse_args()
   return cmdLineArgs
@@ -557,6 +561,7 @@ def main(stream=False):
   if not args.obs: args.obs = dcase.drift
   args.ts_start_date = dcase.ts_start_date
   args.ts_end_date = dcase.ts_end_date
+  if args.monthly is None: args.monthly = not dcase.annual_mean
 
   print('Casename is:', dcase.casename)
   print('Number of workers: ', args.number_of_workers)
@@ -659,8 +664,12 @@ def horizontal_mean_diff_rms(grd, dcase, basins, args, obs, jobqueue_config=None
 
   print('Time elasped: ', datetime.now() - startTime)
 
-  # Compute annual mean time series
-  model = weighted_temporal_mean(ds,var)
+  if args.monthly:
+    # Keep the native (monthly) time series
+    model = ds[var]
+  else:
+    # Compute annual mean time series
+    model = weighted_temporal_mean(ds,var)
 
   # set coordinates to the same as the model's
   obs['xh'] = model.xh; obs['yh'] = model.yh;
