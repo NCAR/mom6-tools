@@ -161,7 +161,7 @@ def main():
 
     # Read in the yaml file and create the case instance
     dcase = DiagsCase(args.config_yml)
-    stream = dcase.get_fname(fname)
+    stream = dcase.get_fname(fname, dcase.ts_start_date, dcase.ts_end_date)
 
     args.casename = dcase.casename
     ocn_diag_root = dcase.ocn_diag_root
@@ -194,7 +194,7 @@ def main():
       print("The variable is an empty string. Processing all variables in {}".format(stream))
 
       # Select all files that contain 'native' in their name
-      file = glob.glob(stream)[0]
+      file = stream[0]
 
       if args.debug:
         print(f'file: {file}')

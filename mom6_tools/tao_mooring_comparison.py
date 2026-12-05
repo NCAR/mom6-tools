@@ -49,17 +49,15 @@ def driver(args):
 
     args.casename = dcase.casename
 
-    # file streams
-    args.monthly = dcase.get_fname('z')
-    args.static = dcase.get_fname('static')
-    print('Casename is:', args.casename)
-    print('Monthly file is:', args.monthly)
-    print('Static file is:', args.static)
-    print('Number of workers: ', nw)
-
     # set avg dates
     if not args.start_date : args.start_date = dcase.start_date
     if not args.end_date : args.end_date = dcase.end_date
+
+    # file streams
+    args.monthly = dcase.get_fname('z', args.start_date, args.end_date)
+    print('Casename is:', args.casename)
+    print('Monthly file is:', args.monthly)
+    print('Number of workers: ', nw)
 
 
     # read grid info

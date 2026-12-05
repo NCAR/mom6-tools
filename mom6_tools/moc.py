@@ -56,9 +56,17 @@ def main():
   if not args.start_date : args.start_date = dcase.start_date
   if not args.end_date : args.end_date = dcase.end_date
 
+  # read only the files needed for both the Avg and TS windows (None = unbounded)
+  starts = [args.start_date, dcase.ts_start_date]
+  ends = [args.end_date, dcase.ts_end_date]
+  fstart = min(str(d) for d in starts) if all(starts) else None
+  fend = max(str(d) for d in ends) if all(ends) else None
+  # annual means are computed before selecting by date: keep the whole last year
+  if fend: fend = f"{fend[:4]}-12-31"
+
   # file names are provided via yaml
-  args.monthly = dcase.get_fname('z')
-  args.sigma2 = dcase.get_fname('rho2')
+  args.monthly = dcase.get_fname('z', fstart, fend)
+  args.sigma2 = dcase.get_fname('rho2', fstart, fend)
 
   # read grid info
   grd = dcase.get_grid()

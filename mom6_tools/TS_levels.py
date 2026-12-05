@@ -60,15 +60,15 @@ def driver(args):
 
   args.casename = dcase.casename
 
-  args.monthly = dcase.get_fname('z')
+  # set avg dates
+  if not args.start_date : args.start_date = dcase.start_date
+  if not args.end_date : args.end_date = dcase.end_date
+
+  args.monthly = dcase.get_fname('z', args.start_date, args.end_date)
 
   print('Casename is:', args.casename)
   print('Number of workers: ', nw)
   print('Reading file stream: ', args.monthly)
-
-  # set avg dates
-  if not args.start_date : args.start_date = dcase.start_date
-  if not args.end_date : args.end_date = dcase.end_date
 
   # read grid info
   grd = dcase.get_grid()
