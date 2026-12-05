@@ -22,16 +22,21 @@ def parse_args():
     parser.add_argument('config_yml', type=str, help='Path to YAML configuration file.')
     parser.add_argument('-v', '--variable', type=str, default='', help='Variable to be processed (default is empty).')
     parser.add_argument('-f', '--fname', type=str, default='z', help='Name of the history file stream (default is z)')
-    parser.add_argument('-sd', '--start_date', type=str, default='', help='Start date for averaging (YYYY-MM).')
-    parser.add_argument('-ed', '--end_date', type=str, default='', help='End date for averaging (YYYY-MM).')
+    parser.add_argument('-sd', '--start_date', type=str, default='', help='Start date for averaging (YYYY-MM-DD).')
+    parser.add_argument('-ed', '--end_date', type=str, default='', help='End date for averaging (YYYY-MM-DD).')
     parser.add_argument('-b', '--basin', type=str, default='', help='Read basin code from file. Default is empty, '
                          'which will generate basin code using genBasinMasks.')
     parser.add_argument('-debug', action='store_true', help='Enable debug mode.')
     return parser.parse_args()
 
 # Function to submit PBS script for each variable
-def submit_pbs_script(var, fname):
-    """Create and submit a PBS script for generating climatology."""
+def submit_pbs_script(var, fname, start_date='', end_date=''):
+    """Create and submit a PBS script for generating climatology.
+
+    start_date and end_date (if not empty) are passed on as -sd and -ed, so the job
+    uses the same averaging window as the parent instead of the yaml defaults.
+    """
+    date_opts = (f' -sd {start_date}' if start_date else '') + (f' -ed {end_date}' if end_date else '')
     pbs_script = textwrap.dedent(f"""\
     #!/bin/bash
     #PBS -N {fname}_{var}
@@ -45,7 +50,7 @@ def submit_pbs_script(var, fname):
     module load conda
     conda activate mom6-tools
 
-    mom6-tools_create_climatology diag_config.yml -v {var} -f {fname}
+    mom6-tools_create_climatology diag_config.yml -v {var} -f {fname}{date_opts}
     """)
 
     # Create the directory if it does not exist
@@ -183,7 +188,7 @@ def main():
       # Loop over the variables in the dataset and submit a PBS job for each
       for var in ds_file.data_vars:
         # Submit a PBS script for the variable
-        submit_pbs_script(var, fname)
+        submit_pbs_script(var, fname, args.start_date, args.end_date)
 
     else:
       print("The variable is not an empty string.")
