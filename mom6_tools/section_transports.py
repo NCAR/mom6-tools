@@ -6,8 +6,8 @@ import xarray as xr
 import numpy
 import nc_time_axis
 import matplotlib.pyplot as plt
-import os, yaml
-from mom6_tools.m6toolbox import cime_xmlquery
+import os
+from mom6_tools.m6toolbox import weighted_temporal_mean
 from mom6_tools.DiagsCase import DiagsCase
 from mom6_tools.jobqueue import add_jobqueue_args, get_cluster, release_workers
 from datetime import datetime
@@ -18,9 +18,12 @@ except: raise Exception('This version of python is not new enough. python 2.7 or
 def options():
   parser = argparse.ArgumentParser(description='''Script for plotting time-series of transports across vertical sections.''')
   parser.add_argument('diag_config_yml_path', type=str, help='''Full path to the yaml file  \
-    describing the run and diagnostics to be performed.''')
-
+                       describing the run and diagnostics to be performed.''')
   parser.add_argument('-nw','--number_of_workers',  type=int, default=1, help='''Number of workers to use (default=1).''')
+  parser.add_argument('--monthly', action=argparse.BooleanOptionalAction, default=None,
+                      help='''Use monthly model output (--monthly) or annual means weighted by days \
+                              in each month (--no-monthly). Default is set by TS: annual_mean in \
+                              diag_config_yml_path (annual means if not set).''')
   parser.add_argument('-debug', help='''Add priting statements for debugging purposes''', action="store_true")
   add_jobqueue_args(parser)
   args = parser.parse_args()
@@ -100,6 +103,9 @@ class Transport():
     print('Selecting data between {} and {}...'.format(args.ts_start_date, args.ts_end_date))
     da = xr.DataArray(total, coords={'time': time}, dims=['time']).sel(
            time=slice(args.ts_start_date, args.ts_end_date))
+    if not args.monthly:
+      # Compute annual mean time series
+      da = weighted_temporal_mean(da.to_dataset(name='transport'), 'transport')
     total = da.values
     time = da['time'].values
 
@@ -139,6 +145,7 @@ def main(stream=False):
   dcase = DiagsCase(args.diag_config_yml_path)
   args.ts_start_date = dcase.ts_start_date
   args.ts_end_date = dcase.ts_end_date
+  if args.monthly is None: args.monthly = not dcase.annual_mean
   ocn_diag_root = dcase.ocn_diag_root
   args.label = dcase.label
   args.pngdir = dcase.create_png_dir('Transports')

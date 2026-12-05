@@ -39,6 +39,9 @@ class DiagsCase(object,):
         Time-averaging window (Avg.start_date, Avg.end_date); None means unbounded
     ts_start_date, ts_end_date
         Time series window (TS.start_date, TS.end_date); None means the entire record
+    annual_mean
+        Whether to compute annual means from monthly output data for time series plots
+        (TS.annual_mean; default True). If false, the unprocessed monthly output data is used.
     transports
         Sections for volume/mass transports (Transports section; {} if missing)
     savefigs
@@ -97,6 +100,8 @@ class DiagsCase(object,):
                 TS:            # optional; time series window (None: entire record)
                     start_date: ...
                     end_date: ...
+                    annual_mean: ...  # optional; if true (default), compute annual means from monthly output data
+                                        for time series plots; if false, used the unprocessed monthly output data
                 Fnames: ...    # history file suffixes per stream, see get_fname
                 Obs:           # optional; observational datasets to use for comparison
                     oce_cat: ...  # optional; path to the ocean catalogs for observational datasets (default is
@@ -161,6 +166,7 @@ class DiagsCase(object,):
         self.end_date = self.get_value('end_date', 'Avg')
         self.ts_start_date = self.get_value('start_date', 'TS')
         self.ts_end_date = self.get_value('end_date', 'TS')
+        self.annual_mean = self.get_value('annual_mean', 'TS', True)
         self.label = self.get_value('SNAME')
         self.ocn_diag_root = self.create_output_dir()
 
