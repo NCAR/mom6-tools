@@ -63,7 +63,7 @@ def driver(args):
   startTime = datetime.now()
 
 
-  ds = xr.open_mfdataset(dcase.get_fname('native', args.start_date, args.end_date), parallel=parallel)
+  ds = xr.open_mfdataset(dcase.get_fnames('native', args.start_date, args.end_date), parallel=parallel)
   # use datetime
   #ds1['time'] = ds1.indexes['time'].to_datetimeindex()
 

@@ -69,7 +69,7 @@ def driver(args):
   parallel, cluster, client = get_cluster(args.number_of_workers, args=args,
                                           config=dcase.jobqueue_config)
 
-  native = dcase.get_fname('native', args.start_date, args.end_date)
+  native = dcase.get_fnames('native', args.start_date, args.end_date)
   print('Reading {} dataset...'.format(native))
   startTime = datetime.now()
 

@@ -64,7 +64,7 @@ def driver(args):
   if not args.start_date : args.start_date = dcase.start_date
   if not args.end_date : args.end_date = dcase.end_date
 
-  args.monthly = dcase.get_fname('z', args.start_date, args.end_date)
+  args.monthly = dcase.get_fnames('z', args.start_date, args.end_date)
 
   print('Casename is:', args.casename)
   print('Number of workers: ', nw)

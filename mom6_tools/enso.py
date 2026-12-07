@@ -58,7 +58,7 @@ def main(stream=False):
   print('Number of workers to be used:', nw)
 
   # set avg dates and other params
-  args.native = dcase.get_fname('native', dcase.ts_start_date, dcase.ts_end_date)
+  args.native = dcase.get_fnames('native', dcase.ts_start_date, dcase.ts_end_date)
   args.savefigs = dcase.savefigs
   args.label = dcase.label
   args.pngdir = dcase.create_png_dir('ENSO') + '/'

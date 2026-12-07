@@ -71,9 +71,9 @@ def driver(args):
     if not args.end_date: args.end_date = dcase.end_date
     # the data are only subset in time below when both dates are set
     if args.start_date and args.end_date:
-      file_pattern = dcase.get_fname('native', args.start_date, args.end_date)
+      file_pattern = dcase.get_fnames('native', args.start_date, args.end_date)
     else:
-      file_pattern = dcase.get_fname('native')
+      file_pattern = dcase.get_fnames('native')
     args.label = dcase.label
 
     # Use OCN_DIAG_ROOT / PNG conventions from DiagsCase for output directories

@@ -134,7 +134,7 @@ def main():
     dcase = DiagsCase(args.config_yml)
     start_date = args.start_date or dcase.start_date
     end_date = args.end_date or dcase.end_date
-    stream = dcase.get_fname(fname, start_date, end_date)
+    stream = dcase.get_fnames(fname, start_date, end_date)
 
     if not args.basin : args.basin = dcase.basin_file
     # Resolve before os.chdir(climo_path) below; the notebook treats '' (not None) as unset

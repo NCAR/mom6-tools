@@ -561,7 +561,7 @@ def main(stream=False):
   print('Casename is:', dcase.casename)
   print('Number of workers: ', args.number_of_workers)
 
-  args.z = dcase.get_fname('z', args.ts_start_date, args.ts_end_date)
+  args.z = dcase.get_fnames('z', args.ts_start_date, args.ts_end_date)
 
   args.pngdir = dcase.create_png_dir('Drift')
 

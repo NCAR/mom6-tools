@@ -17,6 +17,19 @@ DiagFieldEntry = namedtuple('DiagFieldEntry',
                     ("module_name", "output_name", "time_sampling", "reduction_method",
                      "regional_section", "packing"))
 
+def _fname_date(path):
+    """(year, month, day) start date in a file name, or None if there is none."""
+
+    # Date token at the end of CESM history file names, e.g. .0006.nc (yearly),
+    # .0006-01.nc (monthly) or .0006-01-01.nc (daily/multi-day), optionally followed
+    # by a tile number (e.g. .0006-01.nc.0003 for section transport files).
+    date_re = re.compile(r'\.(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?\.nc(?:\.\d+)?$')
+    date_m = date_re.search(os.path.basename(path))
+    if date_m is None:
+        return None
+    y, m, d = date_m.groups()
+    return (int(y), int(m) if m else 1, int(d) if d else 1)
+
 def filter_by_date(fpaths, start_date=None, end_date=None, key=''):
     """Returns the files in `fpaths` with data in [start_date, end_date], sorted by name.
 
@@ -75,22 +88,9 @@ def filter_by_date(fpaths, start_date=None, end_date=None, key=''):
     """
     fpaths = sorted(fpaths)
     if not fpaths:
-        raise FileNotFoundError(f"No files given for '{key}'")
+        raise FileNotFoundError(f"No files found for stream '{key}'")
 
-    # Date token at the end of CESM history file names, e.g. .0006.nc (yearly),
-    # .0006-01.nc (monthly) or .0006-01-01.nc (daily/multi-day), optionally followed
-    # by a tile number (e.g. .0006-01.nc.0003 for section transport files).
-    date_re = re.compile(r'\.(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?\.nc(?:\.\d+)?$')
-
-    def fname_date(path):
-        """(year, month, day) start date in a file name, or None if there is none."""
-        date_m = date_re.search(os.path.basename(path))
-        if date_m is None:
-            return None
-        y, m, d = date_m.groups()
-        return (int(y), int(m) if m else 1, int(d) if d else 1)
-
-    file_dates = [fname_date(f) for f in fpaths]
+    file_dates = [_fname_date(f) for f in fpaths]
 
     # Check if some or all files have no date token in their names
     if not any(file_dates):
@@ -111,51 +111,57 @@ def filter_by_date(fpaths, start_date=None, end_date=None, key=''):
         start_date = cftime.datetime(start_date.year, start_date.month, start_date.day)
     elif isinstance(start_date, str):
         start_date = cftime.datetime.strptime(start_date, "%Y-%m-%d")
+    elif start_date is None:
+        log.warning("start_date is None; no lower bound on file selection.")
     else:
+        log.warning(f"start_date ({start_date}) is not a valid type; treating this as no lower bound on file selection.")
         start_date = None
-        sd = None
-        log.warning("start_date is None or not a valid type; no lower bound on file selection.")
 
     if isinstance(end_date, (cftime.datetime, datetime.date)):
         end_date = cftime.datetime(end_date.year, end_date.month, end_date.day)
     elif isinstance(end_date, str):
         end_date = cftime.datetime.strptime(end_date, "%Y-%m-%d")
+    elif end_date is None:
+        log.warning("end_date is None; no upper bound on file selection.")
     else:
+        log.warning(f"end_date ({end_date}) is not a valid type; treating this as no upper bound on file selection.")
         end_date = None
-        ed = None
-        log.warning("end_date is None or not a valid type; no upper bound on file selection.")
 
     if start_date is None and end_date is None:
         return fpaths
-
-    if start_date is not None:
-        sd = (start_date.year, start_date.month, start_date.day)
-        if sd > file_dates[-1]:
-            raise FileNotFoundError(f"start_date {start_date} is after the last file's start date {file_dates[-1]}")
-    if end_date is not None:
+    elif start_date is None:
+        sd = None
         ed = (end_date.year, end_date.month, end_date.day)
-        if ed < file_dates[0]:
-            raise FileNotFoundError(f"end_date {end_date} is before the first file's start date {file_dates[0]}")
-    if (sd is not None and ed is not None) and (sd >= ed):
-        raise ValueError(f"start_date {start_date} is the same or after end_date {end_date}")
+    elif end_date is None:
+        sd = (start_date.year, start_date.month, start_date.day)
+        ed = None
+    else:
+        sd = (start_date.year, start_date.month, start_date.day)
+        ed = (end_date.year, end_date.month, end_date.day)
+        if sd >= ed:
+            raise ValueError(f"start_date {start_date} is the same as or after end_date {end_date}")
 
-    fname = []
+    if sd is not None and sd > file_dates[-1]:
+        raise FileNotFoundError(f"start_date {start_date} is after the last file's start date {file_dates[-1]}")
+    if ed is not None and ed < file_dates[0]:
+        raise FileNotFoundError(f"end_date {end_date} is before the first file's start date {file_dates[0]}")
+
+    fnames = []
     # Select files whose start date is within the range
     for f, d in zip(fpaths, file_dates):
         if (sd is None or d >= sd) and (ed is None or d <= ed):
-            fname.append(f)
+            fnames.append(f)
 
-    if not fname:
+    if not fnames:
         # This check skips the marginal case where start_date and end_date fall within a single file's period
         raise FileNotFoundError(f"No files found for '{key}' in the time range {start_date} to {end_date}")
 
     # If first file is not the first in the list, add one more file before start_time
-    if fname[0] != fpaths[0] and fname_date(fname[0]) != sd:
-        prev_file = fpaths[fpaths.index(fname[0]) - 1]
-        fname.insert(0, prev_file)
+    if fnames[0] != fpaths[0] and _fname_date(fnames[0]) != sd:
+        prev_file = fpaths[fpaths.index(fnames[0]) - 1]
+        fnames.insert(0, prev_file)
 
-    return fname
-
+    return fnames
 
 class DiagsCase(object,):
     """ CESM case manager. Provides methods to get the values of CESM case parameters,
@@ -209,7 +215,7 @@ class DiagsCase(object,):
         Returns the value of a variable defined in yaml config file.
     get_path(var, section='Case', default=None)
         Same as get_value, with $VARS and ~ expanded (for path variables).
-    get_fname(key, start_date=None, end_date=None)
+    get_fnames(key, start_date=None, end_date=None)
         Returns a sorted list of the history files for a given stream, optionally
         limited to files with data between start_date and end_date.
     get_grid(xrformat)
@@ -239,7 +245,7 @@ class DiagsCase(object,):
                 TS:            # optional; time series window (None: entire record)
                     start_date: ...
                     end_date: ...
-                Fnames:        # history file suffixes per stream, see get_fname
+                Fnames:        # history file suffixes per stream, see get_fnames
                     static: ...   # optional; grid file suffix used by get_grid (default: '.mom6.h.static.nc')
                     geom: ...     # optional; grid file suffix used by get_grid (default: '.mom6.h.ocean_geometry.nc')
                     ...           # other streams, e.g. z, native, sfc, rho2
@@ -328,7 +334,7 @@ class DiagsCase(object,):
             print("WARNING: 'oce_cat' must be under 'Obs'; the value found elsewhere is ignored. "
                   f"Using oce_cat = {self.oce_cat}")
 
-    def get_fname(self, key, start_date=None, end_date=None):
+    def get_fnames(self, key, start_date=None, end_date=None):
         """Returns a sorted list of the history files for a given stream, i.e. the
         files matching `hist_dir`/`casename` + `full_config['Fnames'][key]`.
 
@@ -364,7 +370,7 @@ class DiagsCase(object,):
         fnames = self.full_config.get('Fnames') or {}
         if key not in fnames:
             raise KeyError(f"'{key}' not found in the Fnames section of diag_config.yml")
-        fpaths = sorted(glob.glob(os.path.join(self.hist_dir, self.casename + fnames[key])))
+        fpaths = glob.glob(os.path.join(self.hist_dir, self.casename + fnames[key]))
         if not fpaths:
             raise FileNotFoundError(f"No files found for stream '{key}' in {self.hist_dir} matching {self.casename + fnames[key]}")
 

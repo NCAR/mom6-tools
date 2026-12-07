@@ -65,7 +65,7 @@ def main(stream=False):
   fend = max(str(d) for d in ends) if all(ends) else None
   # annual means are computed before selecting by date: keep the whole last year
   if fend: fend = f"{fend[:4]}-12-31"
-  args.native = dcase.get_fname('native', fstart, fend)
+  args.native = dcase.get_fnames('native', fstart, fend)
 
   # read grid info
   grd = dcase.get_grid()

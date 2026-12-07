@@ -64,7 +64,7 @@ def main():
   fend = f"{str(args.end_date)[:4]}-12-31" if args.end_date else None
 
   # file names are provided via yaml
-  args.sigma2 = dcase.get_fname('rho2', args.start_date, fend)
+  args.sigma2 = dcase.get_fnames('rho2', args.start_date, fend)
   args.label = dcase.label
 
   # read grid info

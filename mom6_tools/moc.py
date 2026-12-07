@@ -65,8 +65,8 @@ def main():
   if fend: fend = f"{fend[:4]}-12-31"
 
   # file names are provided via yaml
-  args.monthly = dcase.get_fname('z', fstart, fend)
-  args.sigma2 = dcase.get_fname('rho2', fstart, fend)
+  args.monthly = dcase.get_fnames('z', fstart, fend)
+  args.sigma2 = dcase.get_fnames('rho2', fstart, fend)
 
   # read grid info
   grd = dcase.get_grid()

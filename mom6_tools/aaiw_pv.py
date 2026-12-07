@@ -59,7 +59,7 @@ def main(stream=False):
   # set avg dates and other params
   if not args.start_date : args.start_date = dcase.start_date
   if not args.end_date : args.end_date = dcase.end_date
-  args.monthly = dcase.get_fname('z', args.start_date, args.end_date)
+  args.monthly = dcase.get_fnames('z', args.start_date, args.end_date)
   args.savefigs = dcase.savefigs
   args.label = dcase.label
   args.pngdir = dcase.create_png_dir('AAIW_PV') + '/'

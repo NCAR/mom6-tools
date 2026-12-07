@@ -402,7 +402,7 @@ def main(stream=False):
   ends = [args.end_date, dcase.ts_end_date]
   fstart = min(str(d) for d in starts) if all(starts) else None
   fend = max(str(d) for d in ends) if all(ends) else None
-  args.native = dcase.get_fname('native', fstart, fend)
+  args.native = dcase.get_fnames('native', fstart, fend)
   args.rundir = cime_xmlquery(caseroot, 'RUNDIR')
   args.caseroot = caseroot
 
@@ -594,7 +594,7 @@ def extract_time_series(fname, variables, area, args, jobqueue_config=None):
   ----------
 
   fname : str or list of str
-    History files to be processed: a glob pattern or a list of paths (e.g. from DiagsCase.get_fname).
+    History files to be processed: a glob pattern or a list of paths (e.g. from DiagsCase.get_fnames).
 
   variables : str
     List of variables to be processed.
@@ -658,7 +658,7 @@ def xystats(fname, variables, grd, basins, args, jobqueue_config=None):
   ----------
 
   fname : str or list of str
-    History files to be processed: a glob pattern or a list of paths (e.g. from DiagsCase.get_fname).
+    History files to be processed: a glob pattern or a list of paths (e.g. from DiagsCase.get_fnames).
 
   variables : str
     List of variables to be processed.
