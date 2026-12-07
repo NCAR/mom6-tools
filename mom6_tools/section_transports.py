@@ -41,8 +41,7 @@ class Transport():
     if debug: print('##################################')
 
     # List all section* files in args.infile
-    #full_path = args.infile+args.casename+'.mom6.'+section+'*'
-    full_path = args.infile+args.casename+'.mom6.'+section+'*'
+    full_path = os.path.join(args.infile, f'{args.casename}.mom6.{section}.[0-9]*')
     if debug: print('Full path ', full_path)
     files = [f for f in glob.glob(full_path)]
     #files = [f for f in glob.glob(full_path, recursive=True)]
@@ -63,7 +62,7 @@ class Transport():
     missing_var = True
     # loop over tiles
     for t in range(len(tiles)):
-      inFileName = '{}.mom6.{}*nc.{}'.format(args.infile+args.casename, section, str(tiles[t]))
+      inFileName = os.path.join(args.infile, f'{args.casename}.mom6.{section}.[0-9]*nc.{str(tiles[t])}')
       if debug: print('inFileName {}, variable {}'.format(inFileName,var))
       ds = xr.open_mfdataset(inFileName, combine='by_coords', parallel=args.parallel)
       #ds['time'] = ds.indexes['time'].to_datetimeindex()
