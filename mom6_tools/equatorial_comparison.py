@@ -60,7 +60,7 @@ def driver(args):
   if not args.end_date : args.end_date = dcase.end_date
 
   # file streams
-  args.monthly = dcase.get_fname('z', args.start_date, args.end_date)
+  args.monthly = dcase.get_fnames('z', args.start_date, args.end_date)
   args.label = dcase.label
 
   print('Casename is:', args.casename)
