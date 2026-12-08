@@ -15,6 +15,7 @@ from datetime import datetime
 from mom6_tools.jobqueue import add_jobqueue_args, get_cluster, release_workers
 from collections import OrderedDict
 import os, intake, dask, nc_time_axis, warnings
+import gsw
 
 try: import argparse
 except: raise Exception('This version of python is not new enough. python 2.7 or newer is required.')
@@ -23,9 +24,13 @@ def options():
   parser = argparse.ArgumentParser(description='''Compute horizontal drift and/or RMS: model versus \
                       observations, or versus the model's own mean over reference years (--obs self).''')
   parser.add_argument('diag_config_yml_path', type=str, help='''Full path to the yaml file  \
-    with metadata for the experiment to be processed.''')
-  parser.add_argument('var', type=str, help='''Name of variable to be processed.  \
-    Currently, only thetao or so are supported.''')
+                      with metadata for the experiment to be processed.''')
+  parser.add_argument('var', type=str, choices=['thetao', 'so', 'sigma2'],
+                      help='''Name of variable to be processed: thetao, so or sigma2. sigma2 (potential \
+                              density referenced to 2000 dbar, minus 1000 kg m-3) is the model's monthly \
+                              rhopot2 minus 1000 if available, or computed with gsw from the monthly thetao \
+                              and so if rhopot2 is not available; for observation datasets, it is computed \
+                              from the climatological thetao and so.''')
   parser.add_argument('--drift', action='store_true',
                       help='''Compute drift. Default is False''')
   parser.add_argument('--rms', action='store_true',
@@ -52,6 +57,52 @@ def options():
   add_jobqueue_args(parser)
   cmdLineArgs = parser.parse_args()
   return cmdLineArgs
+
+def compute_sigma2(ds):
+  """
+  Potential density anomaly referenced to 2000 dbar (sigma2).
+
+  If ds has rhopot2 (the model's own potential density referenced to 2000 dbar),
+  sigma2 is rhopot2 - 1000. Otherwise it is computed with TEOS-10 (gsw) from
+  potential temperature (thetao) and practical salinity (so).
+
+  In the gsw case, reference salinity (gsw.SR_from_SP) is used in place of absolute
+  salinity, so the absolute salinity anomaly (which depends on location and depth)
+  is left out. This needs no coordinates, and is closer to the model, which does not
+  carry the anomaly. It changes sigma2 by up to ~0.02 kg m-3, and mostly cancels in
+  model minus reference differences.
+
+  Parameters
+  ----------
+  ds : xarray.Dataset
+    Dataset with rhopot2 (kg m-3), or with thetao (degC) and so (psu), e.g. with
+    dims (time, z_l, yh, xh). Dask-backed variables stay lazy.
+
+  Returns
+  -------
+  sigma2 : xarray.DataArray
+    Potential density referenced to 2000 dbar, minus 1000 kg m-3 (in kg m-3),
+    with units, long_name and source (how it was obtained) attributes.
+
+  Raises
+  ------
+  ValueError
+    If ds has neither rhopot2 nor both thetao and so.
+  """
+  if 'rhopot2' in ds:
+    sigma2 = ds.rhopot2 - 1000.
+    source = 'rhopot2 (model potential density referenced to 2000 dbar) minus 1000 kg m-3'
+  elif {'thetao', 'so'} <= set(ds):
+    SA = gsw.SR_from_SP(ds.so)
+    CT = gsw.CT_from_pt(SA, ds.thetao)
+    sigma2 = gsw.sigma2(SA, CT)
+    source = 'computed with TEOS-10 (gsw) from thetao and so, using reference salinity'
+  else:
+    raise ValueError("sigma2 needs rhopot2, or thetao and so, in the dataset.")
+  print('sigma2:', source)
+  sigma2.attrs = {'units': 'kg m-3', 'long_name': 'potential density referenced to 2000 dbar, minus 1000 kg m-3',
+                  'source': source}
+  return sigma2
 
 def HorizontalMeanRmse_da(var, dims=('yh', 'xh'), weights=None, basins=None, debug=False,
                           compute=True):
@@ -608,7 +659,17 @@ def main(stream=False):
     obs = None
   else:
     catalog = intake.open_catalog(dcase.oce_cat)
-    obs = catalog[args.obs].to_dask()[args.var]
+    obs_ds = catalog[args.obs].to_dask()
+    if args.var == 'sigma2':
+      if not {'thetao', 'so'} <= set(obs_ds):
+        raise ValueError(f"sigma2 needs thetao and so in the obs dataset {args.obs}.")
+      obs = compute_sigma2(obs_ds[['thetao', 'so']])
+      warnings.warn(f"The obs sigma2 is computed from the climatological thetao and so of "
+                    f"{args.obs}, while the model sigma2 is from monthly rhopot2 (if available) "
+                    f"or monthly thetao and so, and then averaged. Since density is nonlinear in temperature and salinity, "
+                    f"part of the model - obs difference comes from this mismatch.")
+    else:
+      obs = obs_ds[args.var]
 
   # diff_rms
   horizontal_mean_diff_rms(grd, dcase, basins, args, obs,
@@ -631,7 +692,8 @@ def self_reference(args, dcase, var, parallel=False):
   dcase : case object
     Object created using mom6_tools.DiagsCase; its 'z' stream files are read.
   var : str
-    Name of the variable to average.
+    Name of the variable to average. For sigma2, it is first obtained from the
+    monthly rhopot2 or thetao and so (see compute_sigma2), then averaged.
   parallel : bool, optional
     Passed to xr.open_mfdataset.
 
@@ -669,6 +731,9 @@ def self_reference(args, dcase, var, parallel=False):
   ds = ds.sel(time=slice(start_date, end_date))
   if ds.sizes['time'] == 0:
     raise ValueError(not_applicable)
+
+  if var == 'sigma2':
+    ds['sigma2'] = compute_sigma2(ds)
 
   annual = weighted_temporal_mean(ds, var)
   nfound = annual.sizes['time']
@@ -711,8 +776,9 @@ def horizontal_mean_diff_rms(grd, dcase, basins, args, obs, jobqueue_config=None
     Object with command line options.
 
   obs : DataArray or None
-    Observed field to compare against. If None, the reference is built from the
-    model itself with self_reference (years args.ref_year_start to args.ref_year_end).
+    Observed field to compare against (for sigma2, computed from the obs thetao and so).
+    If None, the reference is built from the model itself with self_reference
+    (years args.ref_year_start to args.ref_year_end).
 
   Returns
   -------
@@ -730,22 +796,17 @@ def horizontal_mean_diff_rms(grd, dcase, basins, args, obs, jobqueue_config=None
   parallel, cluster, client = get_cluster(args.number_of_workers, args=args,
                                           config=jobqueue_config)
 
-  def preprocess(ds, var):
-    if var not in ds:
-        ds[var] = xr.zeros_like(ds.h)
-    return ds
-
   # read dataset
   startTime = datetime.now()
   print('Reading dataset...')
   ds1 = xr.open_mfdataset(args.z, parallel=parallel,
                           data_vars='minimal', compat='override', coords='minimal',
                           chunks={'time': 12})
-
-  if (var not in ds1):
-    raise ValueError("The variable requested is not available in the history files of this simulation. \
-                     Only thetao and so are available at this time.")
-  ds = preprocess(ds1, var)
+  if var == 'sigma2':
+    ds1['sigma2'] = compute_sigma2(ds1)
+  elif var not in ds1:
+    raise ValueError(f"{var} is not available in the history files of this simulation.")
+  ds = ds1
 
   print(f'Selecting data between {args.ts_start_date} and {args.ts_end_date}...')
   ds = ds.sel(time=slice(args.ts_start_date, args.ts_end_date))
@@ -830,6 +891,8 @@ def horizontal_mean_diff_rms(grd, dcase, basins, args, obs, jobqueue_config=None
            'description': description,
            'obs': ref_attr,
            'module': os.path.basename(__file__)}
+  if var == 'sigma2':
+    attrs['sigma2_source'] = ds['sigma2'].attrs['source']
 
   if args.drift:
     add_global_attrs(drift,attrs)
@@ -844,8 +907,10 @@ def horizontal_mean_diff_rms(grd, dcase, basins, args, obs, jobqueue_config=None
     if args.drift:
       if var == 'thetao':
         clim_diff = (-3,3)
-      else:
+      elif var == 'so':
         clim_diff = (-1.5,1.5)
+      elif var == 'sigma2':
+        clim_diff = (-1,1)
 
       print('Generating plots for {} drift...', str(var))
       for reg in drift.region:
@@ -866,8 +931,10 @@ def horizontal_mean_diff_rms(grd, dcase, basins, args, obs, jobqueue_config=None
     if args.rms:
       if var == 'thetao':
         clim_rms = (0,6)
-      else:
+      elif var == 'so':
         clim_rms = (0,3)
+      elif var == 'sigma2':
+        clim_rms = (0,2)
 
       print('Generating plots for {} rms...', str(var))
       for reg in rms.region:
