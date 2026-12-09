@@ -76,6 +76,7 @@ setup(
             'mom6-tools_TS_levels=mom6_tools.TS_levels:main',
             'mom6-tools_verticalvelocity=mom6_tools.verticalvelocity:main',
             'mom6-tools_wind_stress=mom6_tools.wind_stress:main',
+            'mom6-tools_zonal_means=mom6_tools.zonal_means:main',
         ]
     }
 )

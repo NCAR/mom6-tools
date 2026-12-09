@@ -1,8 +1,6 @@
 #!/usr/bin/env python
 
-import os, glob, yaml, warnings
-import matplotlib
-matplotlib.use('Agg')
+import os
 import matplotlib.pyplot as plt
 from matplotlib.colors import BoundaryNorm
 from matplotlib.ticker import MaxNLocator
@@ -11,12 +9,7 @@ import xarray as xr
 from datetime import datetime
 from mom6_tools.jobqueue import add_jobqueue_args, get_cluster, release_workers
 from mom6_tools.DiagsCase import DiagsCase
-from mom6_tools.m6toolbox import weighted_temporal_mean_vars
-from mom6_tools.m6toolbox import add_global_attrs
-from mom6_tools.m6toolbox import cime_xmlquery
-from mom6_tools.MOM6grid import MOM6grid
-
-warnings.filterwarnings('ignore')
+from mom6_tools.m6toolbox import weighted_temporal_mean_vars, add_global_attrs
 import gsw
 
 # Circumpolar region plus the five Antarctic sea-ice sectors. Bounds are (west, east) in degrees east; a sector
@@ -37,7 +30,7 @@ def options():
     region south of lat_max and the five Antarctic sea-ice sectors (Weddell, Indian, WestPacific, Ross, \
     AmundsenBellingshausen). Each block is the mean of the annual means of its years (z-level stream); an incomplete \
     final block is dropped. Results are saved in OCN_DIAG_ROOT/<casename>_so_zonal_means_<n>yr.nc and plotted (each \
-    block, and each block minus the first) in PNG/SO_zonal_means/.''')
+    block, and each block minus the first) in <png_dir>/zonal_means/ (png_dir from Misc in diag_config_yml_path, default PNG).''')
   parser.add_argument('diag_config_yml_path', type=str, help='''Full path to the yaml file  \
     describing the run and diagnostics to be performed.''')
   parser.add_argument('-n','--nyears', type=int, required=True,
@@ -48,10 +41,8 @@ def options():
                       help='''End date. Default is the Avg end_date in diag_config_yml_path''')
   parser.add_argument('-lat','--lat_max', type=float, default=-30.,
                       help='''Northern limit (default -30).''')
-  parser.add_argument('-plot_only', help='''Only make the figures from an existing netCDF file''',
-                      action="store_true")
-  parser.add_argument('-nw','--number_of_workers',  type=int, default=2,
-                      help='''Number of workers to use (default=2).''')
+  parser.add_argument('-nw','--number_of_workers',  type=int, default=0,
+                      help='''Number of workers to use. Default=0 (serial).''')
   parser.add_argument('-debug',   help='''Add priting statements for debugging purposes''',
                       action="store_true")
 
@@ -154,24 +145,22 @@ def main():
 
   # Read in the yaml file and create the case instance
   dcase = DiagsCase(args.diag_config_yml_path)
-  ocn_diag_root = dcase.create_output_dir()
+  ocn_diag_root = dcase.ocn_diag_root
   args.casename = dcase.casename
 
   # set averaging dates and other params
   if not args.start_date : args.start_date = dcase.start_date
   if not args.end_date : args.end_date = dcase.end_date
   args.label = dcase.label
-  args.outdir = 'PNG/SO_zonal_means/'
-  os.makedirs(args.outdir, exist_ok=True)
+  args.pngdir = dcase.create_png_dir('zonal_means')
   ncfile = os.path.join(ocn_diag_root, '{}_so_zonal_means_{}yr.nc'.format(args.casename, args.nyears))
 
   print('Casename is:', args.casename)
   print('netCDF file:', ncfile)
 
-  if not args.plot_only:
-    args.monthly = dcase.get_fnames('z', args.start_date, args.end_date)
-    compute(args, dcase, ncfile, nw)
-  plot(args, ncfile)
+  args.z = dcase.get_fnames('z', args.start_date, args.end_date)
+  ds = compute(args, dcase, ncfile, nw)
+  plot(args, ds)
 
 def compute(args, dcase, ncfile, nw):
   # read grid info
@@ -204,8 +193,9 @@ def compute(args, dcase, ncfile, nw):
 
   print('Reading dataset...')
   startTime = datetime.now()
-  ds = xr.open_mfdataset(args.monthly, parallel=parallel, \
+  ds = xr.open_mfdataset(args.z, parallel=parallel, \
                          combine="nested", concat_dim="time", \
+                         data_vars='minimal', coords='minimal', compat='override', \
                          preprocess=preprocess, use_cftime=True).chunk({"time": 12})
   print('Time elasped: ', datetime.now() - startTime)
 
@@ -220,7 +210,7 @@ def compute(args, dcase, ncfile, nw):
   print('{} blocks of {} years:'.format(len(blocks), args.nyears), ', '.join('{}-{}'.format(*b) for b in blocks))
 
   z = ds_sel.z_l.values
-  with xr.open_dataset(args.monthly[0], decode_times=False) as d0:
+  with xr.open_dataset(args.z[0], decode_times=False) as d0:
     zi = d0.z_i.values
   vol = cell_volume(zi, dep, area)
 
@@ -307,6 +297,7 @@ def compute(args, dcase, ncfile, nw):
   print('Saved', ncfile)
 
   release_workers(parallel, cluster, client)
+  return dso
 
 def edges(c):
   """Cell edges from centers (midpoints, with the end cells mirrored)."""
@@ -337,8 +328,7 @@ def section_figure(nrow):
   cax = [fig.add_subplot(gs[nrow, c]) for c in range(3)]
   return fig, axs, cax
 
-def plot(args, ncfile):
-  ds = xr.open_dataset(ncfile)
+def plot(args, ds):
   n = int(ds.attrs['nyears'])
   late = edges(ds.lat.values)
   zi = ds.z_i.values
@@ -377,7 +367,7 @@ def plot(args, ncfile):
       cb.ax.tick_params(labelsize=7)
     fig.suptitle('{} ({}): {} zonal means, {}-year blocks; contours: σ2'.format(args.casename, args.label, reg, n),
                  fontsize=10, x=0.01, ha='left')
-    fname = os.path.join(args.outdir, '{}_so_zonal_means_{}_{}yr.png'.format(args.casename, reg, n))
+    fname = os.path.join(args.pngdir, '{}_so_zonal_means_{}_{}yr.png'.format(args.casename, reg, n))
     fig.savefig(fname, dpi=110)
     plt.close(fig)
     print('Saved', fname)
@@ -401,7 +391,7 @@ def plot(args, ncfile):
       cb.ax.tick_params(labelsize=7)
     fig.suptitle('{} ({}): {} zonal means, each {}-year block minus {}; contours: σ2 of the block'.format(
                  args.casename, args.label, reg, n, lab[0]), fontsize=10, x=0.01, ha='left')
-    fname = os.path.join(args.outdir, '{}_so_zonal_means_diff_{}_{}yr.png'.format(args.casename, reg, n))
+    fname = os.path.join(args.pngdir, '{}_so_zonal_means_diff_{}_{}yr.png'.format(args.casename, reg, n))
     fig.savefig(fname, dpi=110)
     plt.close(fig)
     print('Saved', fname)
