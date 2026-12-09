@@ -40,14 +40,12 @@ def options():
     block, and each block minus the first) in PNG/SO_zonal_means/.''')
   parser.add_argument('diag_config_yml_path', type=str, help='''Full path to the yaml file  \
     describing the run and diagnostics to be performed.''')
-  parser.add_argument('-c','--case_key', type=str, default='Case',
-                      help='''Key of the case block in diag_config_yml_path (default Case; e.g. Case3).''')
   parser.add_argument('-n','--nyears', type=int, required=True,
                       help='''Block length in years (e.g. 10 gives years 1-10, 11-20, ...).''')
   parser.add_argument('-sd','--start_date', type=str, default='',
-                      help='''Start date of the first block. Default is the TS start_date in diag_config_yml_path''')
+                      help='''Start date of the first block. Default is the Avg start_date in diag_config_yml_path''')
   parser.add_argument('-ed','--end_date', type=str, default='',
-                      help='''End date. Default is the TS end_date in diag_config_yml_path''')
+                      help='''End date. Default is the Avg end_date in diag_config_yml_path''')
   parser.add_argument('-lat','--lat_max', type=float, default=-30.,
                       help='''Northern limit (default -30).''')
   parser.add_argument('-plot_only', help='''Only make the figures from an existing netCDF file''',
@@ -154,42 +152,30 @@ def main():
   args = options()
   nw = args.number_of_workers
 
-  # Read in the yaml file
-  diag_config_yml = yaml.load(open(args.diag_config_yml_path,'r'), Loader=yaml.Loader)
-  dcase = DiagsCase(diag_config_yml[args.case_key])
+  # Read in the yaml file and create the case instance
+  dcase = DiagsCase(args.diag_config_yml_path)
   ocn_diag_root = dcase.create_output_dir()
+  args.casename = dcase.casename
 
-  caseroot = diag_config_yml[args.case_key]['CASEROOT']
-  args.casename = cime_xmlquery(caseroot, 'CASE')
-  DOUT_S = cime_xmlquery(caseroot, 'DOUT_S')
-  if DOUT_S:
-    OUTDIR = cime_xmlquery(caseroot, 'DOUT_S_ROOT')+'/ocn/hist/'
-  else:
-    OUTDIR = cime_xmlquery(caseroot, 'RUNDIR')
-
-  # set time-series dates (blocks are a time series, so TS and not Avg) and other params
-  ts = diag_config_yml['TS']
-  if not args.start_date : args.start_date = ts['start_date']
-  if not args.end_date : args.end_date = ts['end_date']
-  args.monthly = args.casename+diag_config_yml['Fnames']['z']
-  args.static = args.casename+diag_config_yml['Fnames']['static']
-  args.geom = args.casename+diag_config_yml['Fnames']['geom']
-  args.label = diag_config_yml[args.case_key]['SNAME']
+  # set averaging dates and other params
+  if not args.start_date : args.start_date = dcase.start_date
+  if not args.end_date : args.end_date = dcase.end_date
+  args.label = dcase.label
   args.outdir = 'PNG/SO_zonal_means/'
   os.makedirs(args.outdir, exist_ok=True)
   ncfile = os.path.join(ocn_diag_root, '{}_so_zonal_means_{}yr.nc'.format(args.casename, args.nyears))
 
-  print('Output directory is:', OUTDIR)
   print('Casename is:', args.casename)
   print('netCDF file:', ncfile)
 
   if not args.plot_only:
-    compute(args, OUTDIR, ncfile, diag_config_yml, nw)
+    args.monthly = dcase.get_fnames('z', args.start_date, args.end_date)
+    compute(args, dcase, ncfile, nw)
   plot(args, ncfile)
 
-def compute(args, OUTDIR, ncfile, diag_config_yml, nw):
+def compute(args, dcase, ncfile, nw):
   # read grid info
-  grd = MOM6grid(OUTDIR+'/'+args.static, OUTDIR+'/'+args.geom, xrformat=True)
+  grd = dcase.get_grid(xrformat=True)
   try:
     depth = grd.depth_ocean
   except:
@@ -210,7 +196,7 @@ def compute(args, OUTDIR, ncfile, diag_config_yml, nw):
         dict(zip(REGIONS, [int(m.sum()) for m in masks])))
 
   parallel, cluster, client = get_cluster(nw, args=args,
-                                          config=diag_config_yml.get('Jobqueue'))
+                                          config=dcase.jobqueue_config)
 
   def preprocess(ds):
     ''' Return a dataset desired variables'''
@@ -218,7 +204,7 @@ def compute(args, OUTDIR, ncfile, diag_config_yml, nw):
 
   print('Reading dataset...')
   startTime = datetime.now()
-  ds = xr.open_mfdataset(OUTDIR+'/'+args.monthly, parallel=parallel, \
+  ds = xr.open_mfdataset(args.monthly, parallel=parallel, \
                          combine="nested", concat_dim="time", \
                          preprocess=preprocess, use_cftime=True).chunk({"time": 12})
   print('Time elasped: ', datetime.now() - startTime)
@@ -234,7 +220,7 @@ def compute(args, OUTDIR, ncfile, diag_config_yml, nw):
   print('{} blocks of {} years:'.format(len(blocks), args.nyears), ', '.join('{}-{}'.format(*b) for b in blocks))
 
   z = ds_sel.z_l.values
-  with xr.open_dataset(sorted(glob.glob(OUTDIR+'/'+args.monthly))[0], decode_times=False) as d0:
+  with xr.open_dataset(args.monthly[0], decode_times=False) as d0:
     zi = d0.z_i.values
   vol = cell_volume(zi, dep, area)
 
@@ -309,10 +295,10 @@ def compute(args, OUTDIR, ncfile, diag_config_yml, nw):
                       + '. The five sectors tile the circumpolar region.',
            'lat_definition': 'lat is the row mean of geolat over wet cells (all longitudes); rows south of lat_max',
            'nyears': np.int32(args.nyears), 'lat_max': args.lat_max,
-           'start_date': args.start_date, 'end_date': args.end_date,
+           'start_date': args.start_date or '', 'end_date': args.end_date or '',
            'blocks': ', '.join('{}-{}'.format(*b) for b in blocks),
            'dropped_blocks': '; '.join('{}-{} ({})'.format(*b) for b in dropped) if dropped else 'none',
-           'source': OUTDIR + args.monthly,
+           'source': os.path.join(dcase.hist_dir, args.casename + dcase.get_value('z', 'Fnames')),
            'casename': args.casename, 'module': os.path.basename(__file__)}
   add_global_attrs(dso, attrs)
   enc = {v: {'_FillValue': np.float32(np.nan)} for v in ['thetao', 'so', 'sigma2']}
