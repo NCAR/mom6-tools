@@ -152,62 +152,31 @@ def cell_volume(zi, depth, area):
 
 def model_time_mean(files, start_date, end_date, ys, parallel=False, empty_msg=None):
   """
-  Time mean of the model thetao, so and sigma2 between start_date and end_date: the mean of
-  the annual means (weighted by days in each month). sigma2 is obtained from the monthly
-  rhopot2, or the monthly thetao and so (see compute_sigma2), before any time averaging.
+  Time mean (mean of the annual means, weighted by days in each month) of the model thetao, so
+  and sigma2 in files between start_date and end_date, for rows ys. sigma2 is obtained from the
+  monthly rhopot2, or the monthly thetao and so (see compute_sigma2), before any time averaging.
+  Raises ValueError (with empty_msg, if given) if there is no model data in the time range.
 
-  Parameters
-  ----------
-  files : list of str
-    z-stream history files (e.g. from DiagsCase.get_fnames).
-  start_date, end_date : str or None
-    Time range to average.
-  ys : slice
-    Rows (yh) to keep.
-  parallel : bool, optional
-    Passed to xr.open_mfdataset.
-  empty_msg : str, optional
-    Error message if there is no model data in the time range.
-
-  Returns
-  -------
-  mean : xarray.Dataset
-    Loaded 3D (z_l, yh, xh) thetao, so and sigma2.
-  years : str
-    First and last years averaged, 'YYYY-YYYY'.
-  nyears : int
-    Number of years averaged.
-  sigma2_source : str
-    How sigma2 was obtained.
+  Returns the loaded 3D (z_l, yh, xh) dataset, the years averaged ('YYYY-YYYY'), their number,
+  and how sigma2 was obtained.
   """
-  def preprocess(ds):
-    ''' Return a dataset desired variables (rhopot2 only if available)'''
-    return ds[['thetao', 'so'] + (['rhopot2'] if 'rhopot2' in ds else [])].isel(yh=ys)
-
   print('Reading {} files: {} ... {}'.format(len(files), files[0], files[-1]))
-  startTime = datetime.now()
-  ds = xr.open_mfdataset(files, parallel=parallel, \
-                         combine="nested", concat_dim="time", \
-                         data_vars='minimal', coords='minimal', compat='override', \
-                         preprocess=preprocess).chunk({"time": 12})
-  print('Time elasped: ', datetime.now() - startTime)
-
-  print('Selecting data between {} and {}...'.format(start_date, end_date))
-  ds = ds.sel(time=slice(start_date, end_date))
+  ds = xr.open_mfdataset(files, parallel=parallel, data_vars='minimal', coords='minimal',
+                         compat='override', chunks={'time': 12})
+  if not {'thetao', 'so'} <= set(ds):
+    raise ValueError('The model history files need thetao and so.')
+  ds = ds.sel(time=slice(start_date, end_date)).isel(yh=ys)
   if ds.sizes['time'] == 0:
     raise ValueError(empty_msg or 'No model data between {} and {}'.format(start_date, end_date))
-  # monthly sigma2 (lazy), from rhopot2 or from the monthly thetao and so, before any time averaging
   ds['sigma2'] = compute_sigma2(ds)
-  sigma2_source = ds.sigma2.attrs['source']
-  ds = ds.drop_vars('rhopot2', errors='ignore')
   yrs = np.unique(ds.time.dt.year.values)
   years = '{:04d}-{:04d}'.format(int(yrs[0]), int(yrs[-1]))
 
   print('Computing annual means and then average in time (years {})...'.format(years))
   startTime = datetime.now()
-  mean = weighted_temporal_mean_vars(ds).mean('time').load()
+  mean = weighted_temporal_mean_vars(ds[['thetao', 'so', 'sigma2']]).mean('time').load()
   print('Time elasped: ', datetime.now() - startTime)
-  return mean, years, len(yrs), sigma2_source
+  return mean, years, len(yrs), ds.sigma2.attrs['source']
 
 def self_reference(args, dcase, ys, parallel=False):
   """
