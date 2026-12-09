@@ -25,17 +25,15 @@ SIG2_LEVELS = [35.5, 36.0, 36.5, 36.8, 36.9, 37.0, 37.05, 37.1, 37.15]   # sigma
 def options():
   try: import argparse
   except: raise Exception('This version of python is not new enough. python 2.7 or newer is required.')
-  parser = argparse.ArgumentParser(description='''Computes Southern Ocean volume-weighted zonal-mean sections of \
-    potential temperature, salinity and sigma2 (the model rhopot2 if available, otherwise TEOS-10 from the monthly \
-    3-D thetao and so) averaged between start_date and end_date, for the \
-    region south of lat_max and the five Antarctic sea-ice sectors (Weddell, Indian, WestPacific, Ross, \
-    AmundsenBellingshausen), and compares them with a reference (an obs dataset, or the model's own mean \
-    over reference years with --obs self). The time mean is the mean of the \
-    annual means (z-level stream). Model minus reference is saved in OCN_DIAG_ROOT/<casename>_so_zonal_means.nc \
-    and plotted in <png_dir>/zonal_means/ (png_dir from Misc in diag_config_yml_path, \
-    default PNG).''')
+  parser = argparse.ArgumentParser(description='''Computes Southern Ocean volume-weighted zonal-mean sections \
+           of thetao, so and sigma2 (the model rhopot2 if available, otherwise TEOS-10 from the monthly \
+           thetao and so) averaged between start_date and end_date, for the region south of lat_max and the \
+           five Antarctic sea-ice sectors (Weddell, Indian, WestPacific, Ross, AmundsenBellingshausen), and \
+           compares them with a reference (an obs dataset, or the model's own mean over reference years with \
+           --obs self). Model minus reference is saved in OCN_DIAG_ROOT/<casename>_zonal_means.nc and plotted \
+           in <png_dir>/zonal_means/ (png_dir from Misc in diag_config_yml_path, default PNG).''')
   parser.add_argument('diag_config_yml_path', type=str, help='''Full path to the yaml file  \
-    describing the run and diagnostics to be performed.''')
+                      describing the run and diagnostics to be performed.''')
   parser.add_argument('-sd','--start_date', type=str, default='',
                       help='''Start date to compute averages. Default is the Avg start_date in diag_config_yml_path''')
   parser.add_argument('-ed','--end_date', type=str, default='',
@@ -136,18 +134,16 @@ def compute_sigma2(ds):
 def zonal_mean(x, vol, masks):
   """
   Volume-weighted zonal mean of x [z, y, x] for each mask -> [region, z, y]. NaN where there is no water.
-  Also returns the summed weights [region, z, y].
   """
   ok = np.isfinite(x) & (vol > 0)
   w = np.where(ok, vol, 0.)
   xz = np.where(ok, x, 0.)
-  out, wsum = [], []
+  out = []
   for m in masks:
     ws = (w * m[None]).sum(-1)
     with np.errstate(invalid='ignore', divide='ignore'):
       out.append(np.where(ws > 0, (xz * w * m[None]).sum(-1) / ws, np.nan))
-    wsum.append(ws)
-  return np.array(out), np.array(wsum)
+  return np.array(out)
 
 def cell_volume(zi, depth, area):
   """Geometric cell volume [z, y, x] from interface depths, bathymetry and cell area."""
@@ -193,7 +189,7 @@ def model_time_mean(files, start_date, end_date, ys, parallel=False, empty_msg=N
   ds = xr.open_mfdataset(files, parallel=parallel, \
                          combine="nested", concat_dim="time", \
                          data_vars='minimal', coords='minimal', compat='override', \
-                         preprocess=preprocess, use_cftime=True).chunk({"time": 12})
+                         preprocess=preprocess).chunk({"time": 12})
   print('Time elasped: ', datetime.now() - startTime)
 
   print('Selecting data between {} and {}...'.format(start_date, end_date))
@@ -216,8 +212,9 @@ def model_time_mean(files, start_date, end_date, ys, parallel=False, empty_msg=N
 def self_reference(args, dcase, ys, parallel=False):
   """
   Reference for --obs self: the model time mean (see model_time_mean) from args.ref_year_start
-  to args.ref_year_end (inclusive), read independently of start_date/end_date. If some of those
-  years are missing, the available ones are used and a warning is printed.
+  to args.ref_year_end (inclusive; main checks that start <= end), read independently of
+  start_date/end_date. If some of those years are missing, the available ones are used and a
+  warning is printed.
 
   Returns
   -------
@@ -229,11 +226,9 @@ def self_reference(args, dcase, ys, parallel=False):
   Raises
   ------
   ValueError
-    If ref_year_start > ref_year_end, or if the model output has no data in that range.
+    If the model output has no data in that range.
   """
   y0, y1 = args.ref_year_start, args.ref_year_end
-  if y0 > y1:
-    raise ValueError(f"--ref_year_start ({y0}) must not be greater than --ref_year_end ({y1}).")
   nyrs = y1 - y0 + 1
   start_date, end_date = f'{y0:04d}-01-01', f'{y1:04d}-12-31'
   not_applicable = (f"obs is 'self' but no model output was found between {start_date} and "
@@ -255,7 +250,7 @@ def self_reference(args, dcase, ys, parallel=False):
                   f"avoid this warning.")
   return ref, years
 
-def load_obs(args, dcase, ys, z):
+def load_obs(args, dcase, ys, z, shape):
   """
   Reference dataset args.obs from the oce-catalog, on the model grid: thetao, so and sigma2
   (computed from the time-mean thetao and so), time-averaged if it has a time axis, rows ys,
@@ -267,6 +262,11 @@ def load_obs(args, dcase, ys, z):
     Loaded 3D (z_l, yh, xh) thetao, so and sigma2.
   sigma2_source : str
     How sigma2 was obtained.
+
+  Raises
+  ------
+  ValueError
+    If the dataset has no thetao or so, or is not on the model grid (3D shape `shape`).
   """
   print('Loading reference (obs) dataset', args.obs)
   catalog = intake.open_catalog(dcase.oce_cat)
@@ -278,6 +278,9 @@ def load_obs(args, dcase, ys, z):
   # Match obs and model levels by index: their layer depths can differ by rounding errors
   check_vertical_levels(obs.z_l, z)
   obs = obs.assign_coords(z_l=z).isel(yh=ys)
+  if obs.thetao.shape != shape:
+    raise ValueError('The reference dataset {} is not on the model grid: thetao has shape {}, model has {}'.format(
+                     args.obs, obs.thetao.shape, shape))
   obs['sigma2'] = compute_sigma2(obs)
   sigma2_source = obs.sigma2.attrs['source']
   obs = obs.load()
@@ -290,7 +293,6 @@ def load_obs(args, dcase, ys, z):
 def main():
   # Get options
   args = options()
-  nw = args.number_of_workers
 
   # Read in the yaml file and create the case instance
   dcase = DiagsCase(args.diag_config_yml_path)
@@ -303,25 +305,28 @@ def main():
   if not args.obs: args.obs = dcase.zonal_means
   args.label = dcase.label
   args.pngdir = dcase.create_png_dir('zonal_means')
-  ncfile = os.path.join(ocn_diag_root, '{}_so_zonal_means.nc'.format(args.casename))
+  ncfile = os.path.join(ocn_diag_root, '{}_zonal_means.nc'.format(args.casename))
 
   print('Casename is:', args.casename)
   if args.obs.lower() == 'self':
+    if args.ref_year_start > args.ref_year_end:
+      raise ValueError(f"--ref_year_start ({args.ref_year_start}) must not be greater than "
+                       f"--ref_year_end ({args.ref_year_end}).")
     print('Reference: self (model mean, years {} to {})'.format(args.ref_year_start, args.ref_year_end))
   else:
     print('Reference (obs) dataset:', args.obs)
   print('netCDF file:', ncfile)
 
   args.z = dcase.get_fnames('z', args.start_date, args.end_date)
-  ds, sig2 = compute(args, dcase, ncfile, nw)
+  ds, sig2 = compute(args, dcase, ncfile)
   plot(args, ds, sig2)
 
-def compute(args, dcase, ncfile, nw):
+def compute(args, dcase, ncfile):
   # read grid info
   grd = dcase.get_grid(xrformat=True)
   try:
     depth = grd.depth_ocean
-  except:
+  except AttributeError:
     depth = grd.deptho
   # rows with water and south of lat_max (rows are zonal south of the tripolar fold, so this is a contiguous range)
   lat_row = grd.geolat.where(grd.wet > 0).mean('xh').values
@@ -338,38 +343,33 @@ def compute(args, dcase, ncfile, nw):
   print('Rows {}-{}, lat {:.2f} to {:.2f}; wet cells per region:'.format(ys.start, ys.stop - 1, lat1[0], lat1[-1]),
         dict(zip(REGIONS, [int(m.sum()) for m in masks])))
 
-  parallel, cluster, client = get_cluster(nw, args=args,
-                                          config=dcase.jobqueue_config)
-
-  # model time mean between start_date and end_date
-  model, years, _, sigma2_source = model_time_mean(args.z, args.start_date, args.end_date, ys, parallel)
-  print('Averaged model years', years)
-
-  z = model.z_l.values
+  # model layer depths, from the first history file
   with xr.open_dataset(args.z[0], decode_times=False) as d0:
+    z = d0.z_l.values
     zi = d0.z_i.values
   vol = cell_volume(zi, dep, area)
 
-  # reference: the model's own mean over reference years (self), or an obs dataset on the model grid
-  if args.obs.lower() == 'self':
-    obs, ref_years = self_reference(args, dcase, ys, parallel)
-    ref_attr = 'self (model mean, years {})'.format(ref_years)
-    obs_sigma2_source = 'same as the model, over the reference years'
-  else:
-    obs, obs_sigma2_source = load_obs(args, dcase, ys, z)
-    ref_attr = args.obs
-    obs_sigma2_source += ', from the time-mean fields'
-  if obs.thetao.shape != model.thetao.shape:
-    raise ValueError('The reference {} is not on the model grid: thetao has shape {}, model has {}'.format(
-                     ref_attr, obs.thetao.shape, model.thetao.shape))
+  parallel, cluster, client = get_cluster(args.number_of_workers, args=args,
+                                          config=dcase.jobqueue_config)
 
-  # zonal means, with the same cell volumes and region masks for model and obs
+  # reference first, so a bad obs dataset or missing reference years fail before the model mean is computed:
+  # the model's own mean over reference years (self), or an obs dataset on the model grid
+  if args.obs.lower() == 'self':
+    ref, ref_years = self_reference(args, dcase, ys, parallel)
+    ref_attr = 'self (model mean, years {})'.format(ref_years)
+    ref_sigma2_source = 'same as the model, over the reference years'
+  else:
+    ref, ref_sigma2_source = load_obs(args, dcase, ys, z, vol.shape)
+    ref_attr = args.obs
+    ref_sigma2_source += ', from the time-mean fields'
+
+  # model time mean between start_date and end_date
+  model, years, _, sigma2_source = model_time_mean(args.z, args.start_date, args.end_date, ys, parallel)
+
+  # zonal means, with the same cell volumes and region masks for model and reference
   print('Computing zonal means...')
-  out, out_obs = {}, {}
-  for v in ['thetao', 'so', 'sigma2']:
-    out[v], ws = zonal_mean(model[v].values.astype('f8'), vol, masks)
-    if v == 'thetao': wvol = ws
-    out_obs[v], _ = zonal_mean(obs[v].values.astype('f8'), vol, masks)
+  out = {v: zonal_mean(model[v].values.astype('f8'), vol, masks) for v in ['thetao', 'so', 'sigma2']}
+  out_ref = {v: zonal_mean(ref[v].values.astype('f8'), vol, masks) for v in ['thetao', 'so', 'sigma2']}
 
   dso = xr.Dataset(coords={'region': ('region', REGIONS, {'long_name': 'Region name'}),
                            'z_l': ('z_l', z, {'long_name': 'Depth at cell center', 'units': 'm', 'positive': 'down'}),
@@ -385,21 +385,17 @@ def compute(args, dcase, ncfile, nw):
                 'sigma2': 'potential density referenced to 2000 dbar'}
   units = {'thetao': 'degC', 'so': 'psu', 'sigma2': 'kg m-3 - 1000'}
   for v in ['thetao', 'so', 'sigma2']:
-    dso[v] = (dims, (out[v] - out_obs[v]).astype('f4'),
+    dso[v] = (dims, (out[v] - out_ref[v]).astype('f4'),
               {'long_name': 'Volume-weighted zonal-mean {}, model minus {}'.format(long_names[v], ref_attr),
                'units': units[v]})
   dso['sigma2'].attrs['source'] = ('model: ' + sigma2_source + ', monthly, then averaged; reference: '
-                                   + obs_sigma2_source)
-  dso['wet_volume'] = (('region', 'z_l', 'lat'), wvol,
-                       {'long_name': 'Sum over longitude of the cell volumes used as zonal-mean weights '
-                                     '(geometric, from deptho, z_i and areacello; model wet cells)', 'units': 'm3'})
-  dso['wet_area'] = (('region', 'lat'), (area[None].astype('f8') * masks).sum(-1),
-                     {'long_name': 'Sum over longitude of wet cell area (areacello)', 'units': 'm2'})
-  attrs = {'description': 'Southern Ocean volume-weighted zonal-mean sections, model minus a reference: an obs dataset '
-                          'on the model grid, or the model mean over reference years (obs = self). The model time mean is the mean of the annual means, weighted by days '
-                          'in each month. Model sigma2 is computed monthly (' + sigma2_source + '), then averaged like '
-                          'thetao and so; obs sigma2 is computed from the obs time-mean thetao and so. Model and reference '
-                          'use the same cell volumes and region masks, each over its own valid cells. NaN = no water.',
+                                   + ref_sigma2_source)
+  attrs = {'description': 'Southern Ocean volume-weighted zonal-mean sections, model minus a reference: an obs '
+                          'dataset on the model grid, or the model mean over reference years (obs = self). The model '
+                          'time mean is the mean of the annual means, weighted by days in each month. See the source '
+                          'attribute of sigma2 for how sigma2 is obtained. Model and reference use the same cell '
+                          'volumes (geometric, from deptho, z_i and areacello) and region masks, each over its own '
+                          'valid cells. NaN = no water.',
            'regions': 'Circumpolar = all longitudes south of lat_max; sectors (west <= lon < east, mod 360): '
                       + '; '.join('{} {:g}..{:g}'.format(r, *SECTORS[r]) for r in REGIONS[1:])
                       + '. The five sectors tile the circumpolar region.',
@@ -411,33 +407,20 @@ def compute(args, dcase, ncfile, nw):
            'casename': args.casename, 'module': os.path.basename(__file__)}
   add_global_attrs(dso, attrs)
   enc = {v: {'_FillValue': np.float32(np.nan)} for v in ['thetao', 'so', 'sigma2']}
-  enc.update({v: {'_FillValue': None} for v in ['wet_volume', 'wet_area', 'z_l', 'z_i', 'lat', 'lon_west', 'lon_east']})
+  enc.update({v: {'_FillValue': None} for v in ['z_l', 'z_i', 'lat', 'lon_west', 'lon_east']})
   dso.to_netcdf(ncfile, encoding=enc)
   print('Saved', ncfile)
 
   release_workers(parallel, cluster, client)
 
   # model and reference sigma2 sections, not saved: only used for the isopycnal contours in the figures
-  sig2 = xr.Dataset({'model': (dims, out['sigma2']), 'obs': (dims, out_obs['sigma2'])}, coords={k: dso[k] for k in dims})
+  sig2 = xr.Dataset({'model': (dims, out['sigma2']), 'ref': (dims, out_ref['sigma2'])}, coords={k: dso[k] for k in dims})
   return dso, sig2
 
 def edges(c):
   """Cell edges from centers (midpoints, with the end cells mirrored)."""
   m = 0.5 * (c[1:] + c[:-1])
   return np.concatenate([[2 * c[0] - m[0]], m, [2 * c[-1] - m[-1]]])
-
-def section_figure(nrow):
-  """Figure with nrow x 3 section panels (shared axes) and a thin row of colorbar axes at the bottom."""
-  fig = plt.figure(figsize=(12, 1.9 * nrow + 1.3), layout='constrained')
-  gs = fig.add_gridspec(nrow + 1, 3, height_ratios=[1.] * nrow + [0.07])
-  axs = np.empty((nrow, 3), dtype=object)
-  for r in range(nrow):
-    for c in range(3):
-      axs[r, c] = fig.add_subplot(gs[r, c], sharex=axs[0, 0], sharey=axs[0, 0])
-      if r < nrow - 1: axs[r, c].tick_params(labelbottom=False)
-      if c > 0: axs[r, c].tick_params(labelleft=False)
-  cax = [fig.add_subplot(gs[nrow, c]) for c in range(3)]
-  return fig, axs, cax
 
 def plot(args, ds, sig2):
   """
@@ -454,27 +437,26 @@ def plot(args, ds, sig2):
   for reg in ds.region.values:
     d = ds.sel(region=reg)
     s2 = sig2.sel(region=reg)
-    fig, axs, cax = section_figure(1)
-    for c, v in enumerate(var):
-      ax = axs[0, c]
+    fig, axs = plt.subplots(1, 3, figsize=(12, 3.2), sharex=True, sharey=True, layout='constrained')
+    for c, (ax, v) in enumerate(zip(axs, var)):
       # symmetric color limits: 95th percentile of |difference|
       lim = np.nanpercentile(np.abs(d[v].values), 95) if np.isfinite(d[v].values).any() else 0.
       lim = lim if lim > 0 else 1.
       pc = ax.pcolormesh(late, zi, d[v], shading='flat', cmap='RdBu_r', vmin=-lim, vmax=lim)
       cs = ax.contour(ds.lat, ds.z_l, s2.model, levels=SIG2_LEVELS, colors='k', linewidths=0.6)
       ax.clabel(cs, fontsize=5, fmt='%g')
-      ax.contour(ds.lat, ds.z_l, s2.obs, levels=SIG2_LEVELS, colors='0.4', linewidths=0.6, linestyles='--')
+      ax.contour(ds.lat, ds.z_l, s2.ref, levels=SIG2_LEVELS, colors='0.4', linewidths=0.6, linestyles='--')
       ax.set_ylim(5500, 0)
       ax.set_xlim(late[0], late[-1])
       ax.set_title(dtitle[v], fontsize=10)
       ax.set_xlabel('latitude')
       if c == 0: ax.set_ylabel('depth (m)')
-      cb = fig.colorbar(pc, cax=cax[c], orientation='horizontal', extend='both',
+      cb = fig.colorbar(pc, ax=ax, orientation='horizontal', extend='both', aspect=40,
                         ticks=MaxNLocator(5, symmetric=True))
       cb.ax.tick_params(labelsize=7)
     fig.suptitle('{} ({}): {} zonal means, model years {} minus {}; contours: σ2 of model (solid) and '
                  'reference (dashed)'.format(args.casename, args.label, reg, years, obs_name), fontsize=10, x=0.01, ha='left')
-    fname = os.path.join(args.pngdir, '{}_so_zonal_means_diff_{}.png'.format(args.casename, reg))
+    fname = os.path.join(args.pngdir, '{}_zonal_means_diff_{}.png'.format(args.casename, reg))
     fig.savefig(fname, dpi=110)
     plt.close(fig)
     print('Saved', fname)
