@@ -26,7 +26,8 @@ def options():
   try: import argparse
   except: raise Exception('This version of python is not new enough. python 2.7 or newer is required.')
   parser = argparse.ArgumentParser(description='''Computes Southern Ocean volume-weighted zonal-mean sections of \
-    potential temperature, salinity and sigma2 (TEOS-10, from the 3-D fields) in consecutive n-year blocks, for the \
+    potential temperature, salinity and sigma2 (the model rhopot2 if available, otherwise TEOS-10 from the monthly \
+    3-D thetao and so) in consecutive n-year blocks, for the \
     region south of lat_max and the five Antarctic sea-ice sectors (Weddell, Indian, WestPacific, Ross, \
     AmundsenBellingshausen). Each block is the mean of the annual means of its years (z-level stream); an incomplete \
     final block is dropped. Results are saved in OCN_DIAG_ROOT/<casename>_so_zonal_means_<n>yr.nc and plotted (each \
@@ -77,24 +78,51 @@ def region_masks(lon, lat, wet, lat_max=-30.):
   assert np.array_equal(masks[1:].sum(0), so.astype(int)), 'Sectors do not tile the circumpolar region'
   return masks
 
-def sigma2(thetao, so, z, lon, lat):
+def compute_sigma2(ds):
   """
-  TEOS-10 sigma2 from potential temperature and practical salinity.
+  Potential density anomaly referenced to 2000 dbar (sigma2).
+
+  If ds has rhopot2 (the model's own potential density referenced to 2000 dbar),
+  sigma2 is rhopot2 - 1000. Otherwise it is computed with TEOS-10 (gsw) from
+  potential temperature (thetao) and practical salinity (so).
+
+  In the gsw case, reference salinity (gsw.SR_from_SP) is used in place of absolute
+  salinity, so the absolute salinity anomaly (which depends on location and depth)
+  is left out. This needs no coordinates, and is closer to the model, which does not
+  carry the anomaly. It changes sigma2 by up to ~0.02 kg m-3, and mostly cancels in
+  model minus reference differences.
 
   Parameters
   ----------
-  thetao, so : 3D arrays [z, y, x]
-  z : 1D array of depths (m, positive down)
-  lon, lat : 2D arrays
+  ds : xarray.Dataset
+    Dataset with rhopot2 (kg m-3), or with thetao (degC) and so (psu), e.g. with
+    dims (time, z_l, yh, xh). Dask-backed variables stay lazy.
 
   Returns
   -------
-  sigma2 : 3D array (kg m-3 minus 1000)
+  sigma2 : xarray.DataArray
+    Potential density referenced to 2000 dbar, minus 1000 kg m-3 (in kg m-3),
+    with units, long_name and source (how it was obtained) attributes.
+
+  Raises
+  ------
+  ValueError
+    If ds has neither rhopot2 nor both thetao and so.
   """
-  p = gsw.p_from_z(-z[:, None, None], lat[None])
-  SA = gsw.SA_from_SP(so, p, lon[None], lat[None])
-  CT = gsw.CT_from_pt(SA, thetao)
-  return gsw.sigma2(SA, CT)
+  if 'rhopot2' in ds:
+    sigma2 = ds.rhopot2 - 1000.
+    source = 'rhopot2 (model potential density referenced to 2000 dbar) minus 1000 kg m-3'
+  elif {'thetao', 'so'} <= set(ds):
+    SA = gsw.SR_from_SP(ds.so)
+    CT = gsw.CT_from_pt(SA, ds.thetao)
+    sigma2 = gsw.sigma2(SA, CT)
+    source = 'computed with TEOS-10 (gsw) from thetao and so, using reference salinity'
+  else:
+    raise ValueError("sigma2 needs rhopot2, or thetao and so, in the dataset.")
+  print('sigma2:', source)
+  sigma2.attrs = {'units': 'kg m-3', 'long_name': 'potential density referenced to 2000 dbar, minus 1000 kg m-3',
+                  'source': source}
+  return sigma2
 
 def zonal_mean(x, vol, masks):
   """
@@ -188,8 +216,8 @@ def compute(args, dcase, ncfile, nw):
                                           config=dcase.jobqueue_config)
 
   def preprocess(ds):
-    ''' Return a dataset desired variables'''
-    return ds[['thetao', 'so']].isel(yh=ys)
+    ''' Return a dataset desired variables (rhopot2 only if available)'''
+    return ds[['thetao', 'so'] + (['rhopot2'] if 'rhopot2' in ds else [])].isel(yh=ys)
 
   print('Reading dataset...')
   startTime = datetime.now()
@@ -201,6 +229,10 @@ def compute(args, dcase, ncfile, nw):
 
   print('Selecting data between {} and {}...'.format(args.start_date, args.end_date))
   ds_sel = ds.sel(time=slice(args.start_date, args.end_date))
+  # monthly sigma2 (lazy), from rhopot2 or from the monthly thetao and so, before any time averaging
+  ds_sel['sigma2'] = compute_sigma2(ds_sel)
+  sigma2_source = ds_sel.sigma2.attrs['source']
+  ds_sel = ds_sel.drop_vars('rhopot2', errors='ignore')
   years, nmonths = np.unique(ds_sel.time.dt.year.values, return_counts=True)
   blocks, dropped = make_blocks(years, nmonths, args.nyears)
   for b in dropped:
@@ -227,9 +259,7 @@ def compute(args, dcase, ncfile, nw):
       dsy = ds_sel.sel(time=slice('{:04d}-01-01'.format(y), '{:04d}-12-31'.format(y)))
       assert dsy.sizes['time'] == 12, 'year {} has {} months'.format(y, dsy.sizes['time'])
       yr = weighted_temporal_mean_vars(dsy).isel(time=0).load()
-      T = yr.thetao.values.astype('f8')
-      S = yr.so.values.astype('f8')
-      fields = {'thetao': T, 'so': S, 'sigma2': sigma2(T, S, z, lon, lat)}
+      fields = {v: yr[v].values.astype('f8') for v in out}
       for v, x in fields.items():
         sec, ws = zonal_mean(x, vol, masks)
         ok = np.isfinite(sec)
@@ -268,8 +298,9 @@ def compute(args, dcase, ncfile, nw):
                {'long_name': 'Volume-weighted zonal-mean sea water salinity, block mean of annual means',
                 'units': 'psu'})
   dso['sigma2'] = (dims, out['sigma2'].astype('f4'),
-                   {'long_name': 'Volume-weighted zonal-mean potential density referenced to 2000 dbar (TEOS-10, '
-                                 'from 3-D annual-mean thetao and so), block mean of annual means',
+                   {'long_name': 'Volume-weighted zonal-mean potential density referenced to 2000 dbar, '
+                                 'block mean of annual means of monthly sigma2',
+                    'source': sigma2_source,
                     'units': 'kg m-3 - 1000'})
   dso['wet_volume'] = (('region', 'z_l', 'lat'), wvol,
                        {'long_name': 'Sum over longitude of the cell volumes used as zonal-mean weights '
@@ -278,8 +309,8 @@ def compute(args, dcase, ncfile, nw):
                      {'long_name': 'Sum over longitude of wet cell area (areacello)', 'units': 'm2'})
   attrs = {'description': 'Southern Ocean volume-weighted zonal-mean sections in consecutive n-year blocks. Each block '
                           'is the mean of the annual means (weighted by days in each month) of its years, computed as '
-                          'the mean of the annual zonal-mean sections. sigma2 is computed with TEOS-10 (gsw) from the '
-                          '3-D annual-mean thetao and so and then zonally averaged. NaN = no water.',
+                          'the mean of the annual zonal-mean sections. sigma2 is computed monthly ('
+                          + sigma2_source + '), then averaged like thetao and so. NaN = no water.',
            'regions': 'Circumpolar = all longitudes south of lat_max; sectors (west <= lon < east, mod 360): '
                       + '; '.join('{} {:g}..{:g}'.format(r, *SECTORS[r]) for r in REGIONS[1:])
                       + '. The five sectors tile the circumpolar region.',
