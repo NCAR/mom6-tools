@@ -13,6 +13,7 @@ netCDF4
 matplotlib
 cftime
 scipy
+gsw
 jupyter
 cmocean
 cartopy
