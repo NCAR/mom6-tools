@@ -8,14 +8,13 @@ import xarray as xr
 import numpy as np
 import matplotlib.pyplot as plt
 from mom6_tools.m6toolbox import genBasinMasks, add_global_attrs, weighted_temporal_mean
-from mom6_tools.m6toolbox import check_vertical_levels
+from mom6_tools.m6toolbox import check_vertical_levels, compute_sigma2
 from mom6_tools.m6plot import ztplot
 from mom6_tools.DiagsCase import DiagsCase
 from datetime import datetime
 from mom6_tools.jobqueue import add_jobqueue_args, get_cluster, release_workers
 from collections import OrderedDict
 import os, intake, dask, nc_time_axis, warnings
-import gsw
 
 try: import argparse
 except: raise Exception('This version of python is not new enough. python 2.7 or newer is required.')
@@ -57,52 +56,6 @@ def options():
   add_jobqueue_args(parser)
   cmdLineArgs = parser.parse_args()
   return cmdLineArgs
-
-def compute_sigma2(ds):
-  """
-  Potential density anomaly referenced to 2000 dbar (sigma2).
-
-  If ds has rhopot2 (the model's own potential density referenced to 2000 dbar),
-  sigma2 is rhopot2 - 1000. Otherwise it is computed with TEOS-10 (gsw) from
-  potential temperature (thetao) and practical salinity (so).
-
-  In the gsw case, reference salinity (gsw.SR_from_SP) is used in place of absolute
-  salinity, so the absolute salinity anomaly (which depends on location and depth)
-  is left out. This needs no coordinates, and is closer to the model, which does not
-  carry the anomaly. It changes sigma2 by up to ~0.02 kg m-3, and mostly cancels in
-  model minus reference differences.
-
-  Parameters
-  ----------
-  ds : xarray.Dataset
-    Dataset with rhopot2 (kg m-3), or with thetao (degC) and so (psu), e.g. with
-    dims (time, z_l, yh, xh). Dask-backed variables stay lazy.
-
-  Returns
-  -------
-  sigma2 : xarray.DataArray
-    Potential density referenced to 2000 dbar, minus 1000 kg m-3 (in kg m-3),
-    with units, long_name and source (how it was obtained) attributes.
-
-  Raises
-  ------
-  ValueError
-    If ds has neither rhopot2 nor both thetao and so.
-  """
-  if 'rhopot2' in ds:
-    sigma2 = ds.rhopot2 - 1000.
-    source = 'rhopot2 (model potential density referenced to 2000 dbar) minus 1000 kg m-3'
-  elif {'thetao', 'so'} <= set(ds):
-    SA = gsw.SR_from_SP(ds.so)
-    CT = gsw.CT_from_pt(SA, ds.thetao)
-    sigma2 = gsw.sigma2(SA, CT)
-    source = 'computed with TEOS-10 (gsw) from thetao and so, using reference salinity'
-  else:
-    raise ValueError("sigma2 needs rhopot2, or thetao and so, in the dataset.")
-  print('sigma2:', source)
-  sigma2.attrs = {'units': 'kg m-3', 'long_name': 'potential density referenced to 2000 dbar, minus 1000 kg m-3',
-                  'source': source}
-  return sigma2
 
 def HorizontalMeanRmse_da(var, dims=('yh', 'xh'), weights=None, basins=None, debug=False,
                           compute=True):

@@ -9,8 +9,7 @@ import intake
 from datetime import datetime
 from mom6_tools.jobqueue import add_jobqueue_args, get_cluster, release_workers
 from mom6_tools.DiagsCase import DiagsCase
-from mom6_tools.m6toolbox import weighted_temporal_mean_vars, add_global_attrs, check_vertical_levels
-import gsw
+from mom6_tools.m6toolbox import weighted_temporal_mean_vars, add_global_attrs, check_vertical_levels, compute_sigma2
 
 # Circumpolar region plus the five Antarctic sea-ice sectors. Bounds are (west, east) in degrees east; a sector
 # holds west <= lon < east (mod 360), so the five sectors tile the circumpolar region exactly.
@@ -84,52 +83,6 @@ def region_masks(lon, lat, wet, lat_max=-30.):
   # every circumpolar cell must be in exactly one sector
   assert np.array_equal(masks[1:].sum(0), so.astype(int)), 'Sectors do not tile the circumpolar region'
   return masks
-
-def compute_sigma2(ds):
-  """
-  Potential density anomaly referenced to 2000 dbar (sigma2).
-
-  If ds has rhopot2 (the model's own potential density referenced to 2000 dbar),
-  sigma2 is rhopot2 - 1000. Otherwise it is computed with TEOS-10 (gsw) from
-  potential temperature (thetao) and practical salinity (so).
-
-  In the gsw case, reference salinity (gsw.SR_from_SP) is used in place of absolute
-  salinity, so the absolute salinity anomaly (which depends on location and depth)
-  is left out. This needs no coordinates, and is closer to the model, which does not
-  carry the anomaly. It changes sigma2 by up to ~0.02 kg m-3, and mostly cancels in
-  model minus reference differences.
-
-  Parameters
-  ----------
-  ds : xarray.Dataset
-    Dataset with rhopot2 (kg m-3), or with thetao (degC) and so (psu), e.g. with
-    dims (time, z_l, yh, xh). Dask-backed variables stay lazy.
-
-  Returns
-  -------
-  sigma2 : xarray.DataArray
-    Potential density referenced to 2000 dbar, minus 1000 kg m-3 (in kg m-3),
-    with units, long_name and source (how it was obtained) attributes.
-
-  Raises
-  ------
-  ValueError
-    If ds has neither rhopot2 nor both thetao and so.
-  """
-  if 'rhopot2' in ds:
-    sigma2 = ds.rhopot2 - 1000.
-    source = 'rhopot2 (model potential density referenced to 2000 dbar) minus 1000 kg m-3'
-  elif {'thetao', 'so'} <= set(ds):
-    SA = gsw.SR_from_SP(ds.so)
-    CT = gsw.CT_from_pt(SA, ds.thetao)
-    sigma2 = gsw.sigma2(SA, CT)
-    source = 'computed with TEOS-10 (gsw) from thetao and so, using reference salinity'
-  else:
-    raise ValueError("sigma2 needs rhopot2, or thetao and so, in the dataset.")
-  print('sigma2:', source)
-  sigma2.attrs = {'units': 'kg m-3', 'long_name': 'potential density referenced to 2000 dbar, minus 1000 kg m-3',
-                  'source': source}
-  return sigma2
 
 def zonal_mean(x, vol, masks):
   """
