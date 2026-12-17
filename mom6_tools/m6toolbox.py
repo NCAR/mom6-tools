@@ -12,6 +12,7 @@ from collections import OrderedDict
 import subprocess
 import warnings
 import os
+import gsw
 
 def filter_vars_2D_tracers(ds):
     """Keep only 2D variables at tracer points."""
@@ -410,6 +411,52 @@ def rho_Wright97(S, T, P=0):
   p0 = b0 + b4*S + T * (b1 + T*(b2 + b3*T) + b5*S)
   Lambda = c0 + c4*S + T * (c1 + T*(c2 + c3*T) + c5*S)
   return (P + p0) / (Lambda + al0*(P + p0))
+
+def compute_sigma2(ds):
+  """
+  Potential density anomaly referenced to 2000 dbar (sigma2).
+
+  If ds has rhopot2 (the model's own potential density referenced to 2000 dbar),
+  sigma2 is rhopot2 - 1000. Otherwise it is computed with TEOS-10 (gsw) from
+  potential temperature (thetao) and practical salinity (so).
+
+  In the gsw case, reference salinity (gsw.SR_from_SP) is used in place of absolute
+  salinity, so the absolute salinity anomaly (which depends on location and depth)
+  is left out. This needs no coordinates, and is closer to the model, which does not
+  carry the anomaly. It changes sigma2 by up to ~0.02 kg m-3, and mostly cancels in
+  model minus reference differences.
+
+  Parameters
+  ----------
+  ds : xarray.Dataset
+    Dataset with rhopot2 (kg m-3), or with thetao (degC) and so (psu), e.g. with
+    dims (time, z_l, yh, xh). Dask-backed variables stay lazy.
+
+  Returns
+  -------
+  sigma2 : xarray.DataArray
+    Potential density referenced to 2000 dbar, minus 1000 kg m-3 (in kg m-3),
+    with units, long_name and source (how it was obtained) attributes.
+
+  Raises
+  ------
+  ValueError
+    If ds has neither rhopot2 nor both thetao and so.
+  """
+  if 'rhopot2' in ds:
+    sigma2 = ds.rhopot2 - 1000.
+    source = 'rhopot2 (model potential density referenced to 2000 dbar) minus 1000 kg m-3'
+  elif {'thetao', 'so'} <= set(ds):
+    SA = gsw.SR_from_SP(ds.so)
+    CT = gsw.CT_from_pt(SA, ds.thetao)
+    sigma2 = gsw.sigma2(SA, CT)
+    source = 'computed with TEOS-10 (gsw) from thetao and so, using reference salinity'
+  else:
+    raise ValueError("sigma2 needs rhopot2, or thetao and so, in the dataset.")
+  print('sigma2:', source)
+  sigma2.attrs = {'units': 'kg m-3', 'long_name': 'potential density referenced to 2000 dbar, minus 1000 kg m-3',
+                  'source': source}
+  return sigma2
 
 
 def ice9_v2(i, j, source, xcyclic=True, tripolar=True):
