@@ -58,7 +58,6 @@ setup(
             'mom6-tools_create_cesm_diagnostics=mom6_tools.create_cesm_diagnostics:main',
             'mom6-tools_create_climatology=mom6_tools.create_climatology:main',
             'mom6-tools_create_mom6_tools=mom6_tools.create_mom6_tools:main',
-            'mom6-tools_diff_rms=mom6_tools.diff_rms:main',
             'mom6-tools_drift=mom6_tools.drift:main',
             'mom6-tools_dwbc=mom6_tools.dwbc:main',
             'mom6-tools_enso=mom6_tools.enso:main',
@@ -76,6 +75,7 @@ setup(
             'mom6-tools_TS_levels=mom6_tools.TS_levels:main',
             'mom6-tools_verticalvelocity=mom6_tools.verticalvelocity:main',
             'mom6-tools_wind_stress=mom6_tools.wind_stress:main',
+            'mom6-tools_zonal_means=mom6_tools.zonal_means:main',
         ]
     }
 )

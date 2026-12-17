@@ -265,6 +265,7 @@ class DiagsCase(object,):
                                     (set with drift.py --ref_year_start/--ref_year_end; default years 1-20)
                     Equatorial: ... # optional; Name of the obs data used by equatorial_comparison.py (default: the WOA value above)
                     TS_levels: ... # optional; Name of the obs data used by TS_levels.py (default: the WOA value above)
+                    Zonal_Means: ... # optional; Name of the obs data used by zonal_means.py (default: the WOA value above)
                     MLD: ...      # optional; Name of the MLD data in the ocean catalogs (default is mld-deboyer-2023-tx2_3v2)
                 Misc:          # optional
                     savefigs: ... # optional; defaults to True
@@ -333,6 +334,7 @@ class DiagsCase(object,):
         self.drift = self.get_value('Drift', 'Obs') or self.woa
         self.equatorial = self.get_value('Equatorial', 'Obs') or self.woa
         self.ts_levels = self.get_value('TS_levels', 'Obs') or self.woa
+        self.zonal_means = self.get_value('Zonal_Means', 'Obs') or self.woa
         self.mld = self.get_value('MLD', 'Obs') or 'mld-deboyer-2023-tx2_3v2'
 
         self.savefigs = self.get_value('savefigs', 'Misc', True)
