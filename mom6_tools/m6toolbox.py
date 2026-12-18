@@ -171,6 +171,45 @@ def weighted_temporal_mean(ds, var):
     da.attrs.pop('reduction_method')
     return da
 
+def time_mean(ds, start_date=None, end_date=None, empty_msg=None):
+    """
+    Time mean of ds between start_date and end_date (e.g. the Avg window): the mean of
+    the annual means from weighted_temporal_mean_vars (each month weighted by its number
+    of days). Stays lazy for dask-backed data. A year with fewer than 12 months in the
+    window counts as a full year, with a warning.
+
+    Parameters
+    ----------
+    ds : xarray.Dataset
+      Monthly data with a time dimension. Time bounds and average_T1/T2/DT variables are
+      left out of the result.
+    start_date, end_date : str or cftime.datetime, optional
+      Passed to ds.sel(time=slice(start_date, end_date)); None means unbounded.
+    empty_msg : str, optional
+      Error message to use if no time steps fall between start_date and end_date.
+
+    Returns
+    -------
+    xarray.Dataset
+      The time mean, keeping the attributes of ds and its variables.
+
+    Raises
+    ------
+    ValueError
+      If no time steps fall between start_date and end_date.
+    """
+    ds = ds.sel(time=slice(start_date, end_date))
+    if ds.sizes['time'] == 0:
+      raise ValueError(empty_msg or 'No data between {} and {}'.format(start_date, end_date))
+    nmonths = ds.time.groupby('time.year').count()
+    partial = nmonths.year[nmonths < 12].values
+    if partial.size:
+      warnings.warn('Year(s) {} have fewer than 12 months between {} and {}, but count as '
+                    'full years in the time mean.'.format(partial.tolist(), start_date, end_date))
+    ds = ds.drop_vars([v for v in ('time_bnds', 'time_bounds', 'average_T1', 'average_T2',
+                                   'average_DT') if v in ds.variables])
+    return weighted_temporal_mean_vars(ds, attrs=ds.attrs).mean('time')
+
 def add_global_attrs(ds,attrs):
   """
   Adds global attributes to a xarray dataset or dataarray.
