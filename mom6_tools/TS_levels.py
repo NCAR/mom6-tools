@@ -11,7 +11,7 @@ from datetime import datetime, date
 from mom6_tools.jobqueue import get_cluster, release_workers
 from mom6_tools.cli import get_parser
 from mom6_tools.m6toolbox import add_global_attrs, genBasinMasks, weighted_temporal_mean_vars
-from mom6_tools.m6toolbox import cime_xmlquery
+from mom6_tools.m6toolbox import cime_xmlquery, check_vertical_levels
 from mom6_tools.m6plot import xycompare, polarcomparison, chooseColorLevels
 from mom6_tools.MOM6grid import MOM6grid
 from mom6_tools.DiagsCase import DiagsCase
@@ -20,9 +20,13 @@ from mom6_tools.stats import stats_to_ds, min_da, max_da, mean_da, rms_da, std_d
 def parse_args():
   parser = get_parser(description='''Compares (model - obs) T and S at depth levels''',
                       epilog='Written by Gustavo Marques (gmarques@ucar.edu).')
-  parser.add_argument('-o', '--obs', type=str, default='woa-2018-tx2_3v2-annual-all',
-                      help='''Name of observational product in the oce-catalog to compare against.
-                      Default is woa-2018-tx2_3v2-annual-all''')
+  parser.add_argument('-b','--basin',  type=str, default='',
+                      help='''Read basin code from file. Default is empty, \
+                              which will generate basin code using genBasinMasks.''')
+  parser.add_argument('-o','--obs', type=str, default=None,
+                      help='''Name of the WOA product in the oce-catalog to compare against.  \
+                              Default is to use the value set in Obs:WOA in diag_config_yml_path  \
+                              (woa-2018-tx2_3v2-annual-all if not set)''')
   return parser.parse_args()
 
 #-- This is where all the action happends, i.e., functions for each diagnostic are called.
@@ -33,20 +37,21 @@ def driver(args):
 
   # Read in the yaml file
   dcase = DiagsCase(args.diag_config_yml_path)
+  if not args.obs: args.obs = dcase.ts_levels
   ocn_diag_root = dcase.ocn_diag_root
   args.pngdir = dcase.create_png_dir('TS_levels')
 
   args.casename = dcase.casename
 
-  args.monthly = dcase.get_fname('z')
+  # set avg dates
+  if not args.start_date : args.start_date = dcase.start_date
+  if not args.end_date : args.end_date = dcase.end_date
+
+  args.monthly = dcase.get_fnames('z', args.start_date, args.end_date)
 
   print('Casename is:', args.casename)
   print('Number of workers: ', nw)
   print('Reading file stream: ', args.monthly)
-
-  # set avg dates
-  if not args.start_date : args.start_date = dcase.start_date
-  if not args.end_date : args.end_date = dcase.end_date
 
   # read grid info
   grd = dcase.get_grid()
@@ -57,16 +62,13 @@ def driver(args):
     depth = grd.depth_ocean
   except:
     depth = grd.deptho
-  # remote Nan's, otherwise genBasinMasks won't work
-  depth[np.isnan(depth)] = 0.0
-  basin_code = genBasinMasks(grd.geolon, grd.geolat, depth, xda=True)
+  if not args.basin : args.basin = dcase.basin_file
+  basin_code = genBasinMasks(grd.geolon, grd.geolat, depth, basin_from_file=args.basin)
 
   # load obs
   catalog = intake.open_catalog(dcase.oce_cat)
   obs = catalog[args.obs].to_dask()
   obs = obs.rename({'z_l' : 'depth'});
-  obs_temp = obs.thetao
-  obs_salt = obs.so
 
   parallel, cluster, client = get_cluster(nw, args=args,
                                           config=dcase.jobqueue_config)
@@ -92,6 +94,13 @@ def driver(args):
 
 
   print('Time elasped: ', datetime.now() - startTime)
+
+  # Match obs and model levels by index: obs and model layer depths differ by
+  # rounding errors, so xarray's value-based alignment would silently drop levels.
+  check_vertical_levels(obs.depth, ds.z_l)
+  obs = obs.assign_coords(depth=ds.z_l.values)
+  obs_temp = obs.thetao
+  obs_salt = obs.so
 
   print('Selecting data between {} and {}...'.format(args.start_date, args.end_date))
   startTime = datetime.now()
@@ -311,6 +320,10 @@ def driver(args):
 # misc functions
 def myStats_da(da, weights, dims=('yh', 'xh'), basins=None, debug=False):
   rmask_od = OrderedDict()
+  # Load once and compute each region's stats inside the loop. Otherwise every region's
+  # lazy graph (holding its own full 3D copy of the weights) is kept until the end, so
+  # memory grows with n_levels * n_regions and the job gets killed.
+  da = da.load()
   for reg in basins.region:
     if debug: print('Region: ', reg)
     # select region in the DataArray
@@ -324,7 +337,7 @@ def myStats_da(da, weights, dims=('yh', 'xh'), basins=None, debug=False):
     da_std  = std_da(da_reg , dims, tmp_weights,  total_weights, da_mean)
     da_rms  = rms_da(da_reg , dims, tmp_weights,  total_weights)
     out = stats_to_ds(da_min, da_max, da_mean, da_std, da_rms)
-    rmask_od[str(reg.values)] = out
+    rmask_od[str(reg.values)] = out.load()
 
   return dict_to_da(rmask_od) # create dataarray using rmask_od
 

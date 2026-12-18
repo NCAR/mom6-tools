@@ -32,6 +32,9 @@ def parse_args():
                       help='''Compute global time averages and regionally-averaged time-series of forcing fields''')
   parser.add_argument('-surface', action='store_true',
                       help='''Compute global time averages and regionally-averaged time-series of surface fields''')
+  parser.add_argument('-b','--basin',  type=str, default='',
+                      help='''Read basin code from file. Default is empty, \
+                              which will generate basin code using genBasinMasks.''')
   return parser.parse_args()
 
 def min_da(da, dims=('yh', 'xh')):
@@ -380,7 +383,13 @@ def main(stream=False):
   # set avg dates and other params
   if not args.start_date : args.start_date = dcase.start_date
   if not args.end_date : args.end_date = dcase.end_date
-  args.native = dcase.get_fname('native')
+
+  # read only the files needed for both the Avg and TS windows (None = unbounded)
+  starts = [args.start_date, dcase.ts_start_date]
+  ends = [args.end_date, dcase.ts_end_date]
+  fstart = min(str(d) for d in starts) if all(starts) else None
+  fend = max(str(d) for d in ends) if all(ends) else None
+  args.native = dcase.get_fnames('native', fstart, fend)
   args.rundir = cime_xmlquery(caseroot, 'RUNDIR')
   args.caseroot = caseroot
 
@@ -402,10 +411,9 @@ def main(stream=False):
   except:
     depth = grd.deptho.values
 
-  # remove Nan's, otherwise genBasinMasks won't work
   # Get masking for different regions
-  depth[np.isnan(depth)] = 0.0
-  basin_code = genBasinMasks(grd.geolon.values, grd.geolat.values, depth, xda=True)
+  if not args.basin : args.basin = dcase.basin_file
+  basin_code = genBasinMasks(grd.geolon.values, grd.geolat.values, depth, basin_from_file=args.basin)
 
   #select a few basins, namely, Global, MedSea,BalticSea,HudsonBay Arctic,
   # Pacific, Atlantic, Indian, Southern, LabSea and BaffinBay
@@ -572,8 +580,8 @@ def extract_time_series(fname, variables, area, args, jobqueue_config=None):
    Parameters
   ----------
 
-  fname : str
-    Full path (glob pattern) of the history files to be processed.
+  fname : str or list of str
+    History files to be processed: a glob pattern or a list of paths (e.g. from DiagsCase.get_fnames).
 
   variables : str
     List of variables to be processed.
@@ -636,8 +644,8 @@ def xystats(fname, variables, grd, basins, args, jobqueue_config=None):
    Parameters
   ----------
 
-  fname : str
-    Full path (glob pattern) of the history files to be processed.
+  fname : str or list of str
+    History files to be processed: a glob pattern or a list of paths (e.g. from DiagsCase.get_fnames).
 
   variables : str
     List of variables to be processed.

@@ -7,15 +7,20 @@ import numpy
 import nc_time_axis
 import matplotlib.pyplot as plt
 import os, yaml
-from mom6_tools.m6toolbox import cime_xmlquery
-from mom6_tools.DiagsCase import DiagsCase
+from mom6_tools.m6toolbox import weighted_temporal_mean
+from mom6_tools.DiagsCase import DiagsCase, filter_by_date
 from mom6_tools.jobqueue import get_cluster, release_workers
 from mom6_tools.cli import get_parser
 from datetime import datetime
+import argparse
 
 def parse_args():
   parser = get_parser(description='''Script for plotting time-series of transports across vertical sections.''',
                       dates=False)
+  parser.add_argument('--monthly', action=argparse.BooleanOptionalAction, default=None,
+                      help='''Use monthly model output (--monthly) or annual means weighted by days \
+                              in each month (--no-monthly). Default is set by TS: annual_mean in \
+                              diag_config_yml_path (annual means if not set).''')
   return parser.parse_args()
 
 class Transport():
@@ -33,8 +38,7 @@ class Transport():
     if debug: print('##################################')
 
     # List all section* files in args.infile
-    #full_path = args.infile+args.casename+'.mom6.'+section+'*'
-    full_path = args.infile+args.casename+'.mom6.'+section+'*'
+    full_path = os.path.join(args.infile, f'{args.casename}.mom6.{section}.[0-9]*')
     if debug: print('Full path ', full_path)
     files = [f for f in glob.glob(full_path)]
     #files = [f for f in glob.glob(full_path, recursive=True)]
@@ -55,9 +59,10 @@ class Transport():
     missing_var = True
     # loop over tiles
     for t in range(len(tiles)):
-      inFileName = '{}.mom6.{}*nc.{}'.format(args.infile+args.casename, section, str(tiles[t]))
+      inFileName = os.path.join(args.infile, f'{args.casename}.mom6.{section}.[0-9]*nc.{str(tiles[t])}')
       if debug: print('inFileName {}, variable {}'.format(inFileName,var))
-      ds = xr.open_mfdataset(inFileName, combine='by_coords', parallel=args.parallel)
+      files = filter_by_date(glob.glob(inFileName), args.ts_start_date, args.ts_end_date, key=section)
+      ds = xr.open_mfdataset(files, combine='by_coords', parallel=args.parallel)
       #ds['time'] = ds.indexes['time'].to_datetimeindex()
       if debug: print(ds)
       if var in ds.variables:
@@ -92,6 +97,9 @@ class Transport():
     print('Selecting data between {} and {}...'.format(args.ts_start_date, args.ts_end_date))
     da = xr.DataArray(total, coords={'time': time}, dims=['time']).sel(
            time=slice(args.ts_start_date, args.ts_end_date))
+    if not args.monthly:
+      # Compute annual mean time series
+      da = weighted_temporal_mean(da.to_dataset(name='transport'), 'transport')
     total = da.values
     time = da['time'].values
 
@@ -131,12 +139,15 @@ def main(stream=False):
   dcase = DiagsCase(args.diag_config_yml_path)
   args.ts_start_date = dcase.ts_start_date
   args.ts_end_date = dcase.ts_end_date
+  if args.monthly is None: args.monthly = not dcase.annual_mean
   ocn_diag_root = dcase.ocn_diag_root
   args.label = dcase.label
   args.pngdir = dcase.create_png_dir('Transports')
 
   # load sections where transports are computed online
-  sections = dcase.transports['sections']
+  sections = dcase.transports.get('sections')
+  if not sections:
+    raise SystemExit("ERROR: no 'sections' found under 'Transports' in diag_config.yml; nothing to compute.")
   args.casename = dcase.casename
 
   parallel, cluster, client = get_cluster(nw, args=args,

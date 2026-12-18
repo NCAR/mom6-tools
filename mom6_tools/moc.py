@@ -16,6 +16,9 @@ from mom6_tools.DiagsCase import DiagsCase
 
 def parse_args():
   parser = get_parser(description='''Script for plotting meridional overturning circulation.''')
+  parser.add_argument('-b','--basin',  type=str, default='',
+                      help='''Read basin code from file. Default is empty, \
+                              which will generate basin code using genBasinMasks.''')
   return parser.parse_args()
 
 def main():
@@ -40,9 +43,17 @@ def main():
   if not args.start_date : args.start_date = dcase.start_date
   if not args.end_date : args.end_date = dcase.end_date
 
+  # read only the files needed for both the Avg and TS windows (None = unbounded)
+  starts = [args.start_date, dcase.ts_start_date]
+  ends = [args.end_date, dcase.ts_end_date]
+  fstart = min(str(d) for d in starts) if all(starts) else None
+  fend = max(str(d) for d in ends) if all(ends) else None
+  # annual means are computed before selecting by date: keep the whole last year
+  if fend: fend = f"{fend[:4]}-12-31"
+
   # file names are provided via yaml
-  args.monthly = dcase.get_fname('z')
-  args.sigma2 = dcase.get_fname('rho2')
+  args.monthly = dcase.get_fnames('z', fstart, fend)
+  args.sigma2 = dcase.get_fnames('rho2', fstart, fend)
 
   # read grid info
   grd = dcase.get_grid()
@@ -51,10 +62,11 @@ def main():
     depth = grd.depth_ocean
   except:
     depth = grd.deptho
-  # remove Nan's, otherwise genBasinMasks won't work
-  depth[np.isnan(depth)] = 0.0
-  basin_code = m6toolbox.genBasinMasks(grd.geolon, grd.geolat, depth)
-  basin_code_xr = m6toolbox.genBasinMasks(grd.geolon, grd.geolat, depth, verbose=False, xda=True)
+  if not args.basin : args.basin = dcase.basin_file
+  basin_code_xr = m6toolbox.genBasinMasks(grd.geolon, grd.geolat, depth, basin_from_file=args.basin)
+
+  # Atlantic, Arctic, Med, Baltic and Hudson Bay combined
+  atl_regions = ['AtlanticOcean', 'Arctic', 'MedSea', 'BalticSea', 'HudsonBay']
 
   parallel, cluster, client = get_cluster(nw, args=args,
                                           config=dcase.jobqueue_config)
@@ -164,7 +176,7 @@ def main():
 
   m6plot.setFigureSize([16,9],576,debug=False)
   cmap = plt.get_cmap('dunnePM')
-  atl = 0*basin_code; atl[(basin_code==2) | (basin_code==4) | (basin_code==6) | (basin_code==7) | (basin_code==8)]=1
+  atl = (basin_code_xr.sel(region=atl_regions).sum('region') > 0).astype(int).values
   m = basin_code_xr.sel(region='Global').values - atl
   ci=m6plot.pmCI(0.,22.,2.)
   z = (m*Zmod).min(axis=-1); psiPlot = MOCpsi(VHmod, vmsk=m*np.roll(m,-1,axis=-2))*conversion_factor
@@ -184,8 +196,8 @@ def main():
   # Atlantic MOC
   m6plot.setFigureSize([16,9],576,debug=False)
   cmap = plt.get_cmap('dunnePM')
-  # 2 - Atlatic; 4 - Arctic; 6 - Med; 7 - Baltic; 8 - Hudson Bay;
-  m = 0*basin_code; m[(basin_code==2) | (basin_code==4) | (basin_code==6) | (basin_code==7) | (basin_code==8)]=1
+  # Atlantic, Arctic, Med, Baltic and Hudson Bay combined
+  m = (basin_code_xr.sel(region=atl_regions).sum('region') > 0).astype(int).values
   ci=m6plot.pmCI(0.,22.,2.)
   z = (m*Zmod).min(axis=-1)
   psiPlot = MOCpsi(VHmod, vmsk=m*np.roll(m,-1,axis=-2))*conversion_factor

@@ -16,6 +16,9 @@ from mom6_tools.MOM6grid import MOM6grid
 
 def parse_args():
   parser = get_parser(description='''Script for plotting poleward heat transport.''')
+  parser.add_argument('-b','--basin',  type=str, default='',
+                      help='''Read basin code from file. Default is empty, \
+                              which will generate basin code using genBasinMasks.''')
   return parser.parse_args()
 
 def main(stream=False):
@@ -25,6 +28,7 @@ def main(stream=False):
 
   # Read in the yaml file
   dcase = DiagsCase(args.diag_config_yml_path)
+  args.oce_cat = dcase.oce_cat
   ocn_diag_root = dcase.ocn_diag_root
 
   args.casename = dcase.casename
@@ -39,7 +43,15 @@ def main(stream=False):
   # set avg dates and other params
   if not args.start_date : args.start_date = dcase.start_date
   if not args.end_date : args.end_date = dcase.end_date
-  args.native = dcase.get_fname('native')
+
+  # read only the files needed for both the Avg and TS windows (None = unbounded)
+  starts = [args.start_date, dcase.ts_start_date]
+  ends = [args.end_date, dcase.ts_end_date]
+  fstart = min(str(d) for d in starts) if all(starts) else None
+  fend = max(str(d) for d in ends) if all(ends) else None
+  # annual means are computed before selecting by date: keep the whole last year
+  if fend: fend = f"{fend[:4]}-12-31"
+  args.native = dcase.get_fnames('native', fstart, fend)
 
   # read grid info
   grd = dcase.get_grid()
@@ -49,10 +61,12 @@ def main(stream=False):
   except:
     depth = grd.deptho
 
-  # remote Nan's, otherwise genBasinMasks won't work
-  depth[np.isnan(depth)] = 0.0
-  basin_code = genBasinMasks(grd.geolon, grd.geolat, depth)
-  basin_code_xr = genBasinMasks(grd.geolon, grd.geolat, depth, xda=True)
+  # Get masking for different regions
+  if not args.basin : args.basin = dcase.basin_file
+  basin_code_xr = genBasinMasks(grd.geolon, grd.geolat, depth, basin_from_file=args.basin)
+
+  # Atlantic, Arctic, Med, Black and Hudson Bay combined
+  atl_regions = ['AtlanticOcean', 'Arctic', 'MedSea', 'BlackSea', 'HudsonBay']
 
   parallel, cluster, client = get_cluster(nw, args=args,
                                           config=dcase.jobqueue_config)
@@ -150,8 +164,8 @@ def main(stream=False):
   ds_atl_ts = ds_atl_ts.rename(rename_dict)
 
   # Heat Transport Time Series at 75N (Atlantic)
-  # Atlantic Heat Transport
-  m = 0*basin_code; m[(basin_code==2) | (basin_code==4) | (basin_code==6) | (basin_code==7) | (basin_code==8)] = 1
+  # Atlantic, Arctic, Med, Black and Hudson Bay combined
+  m = (basin_code_xr.sel(region=atl_regions).sum('region') > 0).astype(int).values
   m_xr = xr.DataArray(
     m,
     dims=('yq', 'xh'),
@@ -219,18 +233,21 @@ def main(stream=False):
     hbd = None
     warnings.warn('Quasi-horizontal boundary mixing term not found. This will result in an underestimation of the heat transport.')
 
-  plt_heat_transport_model_vs_obs(advective, diffusive, hbd, basin_code, grd, args)
+  plt_heat_transport_model_vs_obs(advective, diffusive, hbd, basin_code_xr, grd, args)
   return
 
-def plt_heat_transport_model_vs_obs(advective, diffusive, hbd, basin_code, grd, args):
+def plt_heat_transport_model_vs_obs(advective, diffusive, hbd, basin_code_xr, grd, args):
   """Plots model vs obs poleward heat transport for the global, Pacific and Atlantic basins"""
+  # Atlantic, Arctic, Med, Black and Hudson Bay combined
+  atl_regions = ['AtlanticOcean', 'Arctic', 'MedSea', 'BlackSea', 'HudsonBay']
   # Load Observations
-  fObs = xr.open_dataset('/glade/work/gmarques/cesm/datasets/Trenberth_and_Caron_Heat_Transport.nc')
+  catalog = intake.open_catalog(args.oce_cat)
+  fObs = catalog['pht-trenberth-caron'].to_dask()
   # POP JRA-55, 31 year (years 29-59)
-  pop = xr.open_dataset('/glade/u/home/gmarques/Notebooks/POP/MHT/MHT_mean.g210.GIAF_JRA.v13.gx1v7.01.nc')
+  pop = catalog['pht-pop-jra-gx1v7'].to_dask()
   # Estimate based on the JRA-55 v1.3 forcing (Tsujino et al, 2019)
   # basin = 0 is Global; basin = 1 is Atlantic and basin = 2 is IndoPacific
-  jra = xr.open_dataset('/glade/work/gmarques/cesm/datasets/Heat_transport/jra55fcst_v1_3_annual_1x1/nht_jra55do_v1_3.nc')
+  jra = catalog['pht-jra'].to_dask()
   #Trenberth and Caron
   yobs = fObs.variables['ylat'][:]
   NCEP = {}; NCEP['Global'] = fObs.variables['OTn']
@@ -290,7 +307,8 @@ def plt_heat_transport_model_vs_obs(advective, diffusive, hbd, basin_code, grd, 
   else:
     plt.show()
   # Atlantic Heat Transport
-  m = 0*basin_code; m[(basin_code==2) | (basin_code==4) | (basin_code==6) | (basin_code==7) | (basin_code==8)] = 1
+  # Atlantic, Arctic, Med, Black and Hudson Bay combined
+  m = (basin_code_xr.sel(region=atl_regions).sum('region') > 0).astype(int).values
   plt.figure(figsize=(12,10))
   HTplot = heatTrans(advective, diffusive, hbd, vmask=m*np.roll(m,-1,axis=-2))
   yy = grd.geolat_c[:,:].max(axis=-1)
@@ -317,7 +335,8 @@ def plt_heat_transport_model_vs_obs(advective, diffusive, hbd, basin_code, grd, 
   else:
     plt.show()
   # Indo-Pacific Heat Transport
-  m = 0*basin_code; m[(basin_code==3) | (basin_code==5)] = 1
+  # Pacific and Indian combined
+  m = (basin_code_xr.sel(region=['PacificOcean', 'IndianOcean']).sum('region') > 0).astype(int).values
   plt.figure(figsize=(12,10))
   HTplot = heatTrans(advective, diffusive, hbd, vmask=m*np.roll(m,-1,axis=-2))
   yy = grd.geolat_c[:,:].max(axis=-1)

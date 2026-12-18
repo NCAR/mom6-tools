@@ -14,14 +14,15 @@ from mom6_tools.DiagsCase import DiagsCase
 from mom6_tools.m6plot import yzcompare, yzplot
 from mom6_tools.MOM6grid import MOM6grid
 from mom6_tools.m6toolbox import shiftgrid, add_global_attrs, weighted_temporal_mean_vars
-from mom6_tools.m6toolbox import cime_xmlquery
+from mom6_tools.m6toolbox import cime_xmlquery, check_vertical_levels
 
 def parse_args():
   parser = get_parser(description='''Compares (model vs obs) T, S and U near the Equator.''',
                       epilog='Written by Gustavo Marques (gmarques@ucar.edu).')
-  parser.add_argument('-o', '--obs', type=str, default='woa-2018-tx2_3v2-annual-all',
-                      help='''Name of observational product in the oce-catalog to compare against.
-                      Default is woa-2018-tx2_3v2-annual-all''')
+  parser.add_argument('-o','--obs', type=str, default=None,
+                      help='''Name of the WOA product in the oce-catalog to compare against.  \
+                              Default is to use the value set in Obs:WOA in diag_config_yml_path  \
+                              (woa-2018-tx2_3v2-annual-all if not set)''')
   return parser.parse_args()
 
 #-- This is where all the action happends, i.e., functions for each diagnostic are called.
@@ -31,24 +32,23 @@ def driver(args):
 
   # Read in the yaml file
   dcase = DiagsCase(args.diag_config_yml_path)
+  if not args.obs: args.obs = dcase.equatorial
   ocn_diag_root = dcase.ocn_diag_root
   args.pngdir = dcase.create_png_dir('Equatorial')
 
   args.casename = dcase.casename
 
+  # set avg dates
+  if not args.start_date : args.start_date = dcase.start_date
+  if not args.end_date : args.end_date = dcase.end_date
+
   # file streams
-  args.monthly = dcase.get_fname('z')
-  args.static = dcase.get_fname('static')
+  args.monthly = dcase.get_fnames('z', args.start_date, args.end_date)
   args.label = dcase.label
 
   print('Casename is:', args.casename)
   print('Monthly file is:', args.monthly)
-  print('Static file is:', args.static)
   print('Number of workers: ', nw)
-
-  # set avg dates
-  if not args.start_date : args.start_date = dcase.start_date
-  if not args.end_date : args.end_date = dcase.end_date
 
   # read grid info
   grd = dcase.get_grid(xrformat=True)
@@ -97,10 +97,17 @@ def driver(args):
 
   print('Time elasped: ', datetime.now() - startTime)
 
+  # Obs levels are selected by index below, so obs must be on the model's vertical grid
+  # (up to rounding errors); otherwise obs would be plotted at the wrong depths.
+  check_vertical_levels(obs.z_l, ds.z_l)
+
   print('Selecting data between {} and {} (time) and -10 to 10 (yh)...'.format(args.start_date, \
         args.end_date))
   startTime = datetime.now()
-  ds_sel = ds.sel(time=slice(args.start_date, args.end_date)).sel(yh=slice(-10,10)).isel(z_i=slice(0,15)).isel(z_l=slice(0,14))
+  # keep layers down to zmax (nk layers, nk+1 interfaces)
+  zmax = 500.
+  nk = int((ds.z_l <= zmax).sum())
+  ds_sel = ds.sel(time=slice(args.start_date, args.end_date)).sel(yh=slice(-10,10)).isel(z_i=slice(0,nk+1)).isel(z_l=slice(0,nk))
   print('Time elasped: ', datetime.now() - startTime)
 
   print('Annual mean then time averaging...')
@@ -117,14 +124,14 @@ def driver(args):
   temp_eq = np.ma.masked_invalid(thetao.isel(yh=j).values)
   salt_eq = np.ma.masked_invalid(so.isel(yh=j).values)
   u_eq    = np.ma.masked_invalid(uo.isel(yh=j).values)
-  thetao_obs_eq = np.ma.masked_invalid(thetao_obs.sel(yh=slice(-10,10)).isel(yh=j).isel(z_l=slice(0,14)).values)
-  salt_obs_eq = np.ma.masked_invalid(salt_obs.sel(yh=slice(-10,10)).isel(yh=j).isel(z_l=slice(0,14)).values)
+  thetao_obs_eq = np.ma.masked_invalid(thetao_obs.sel(yh=slice(-10,10)).isel(yh=j).isel(z_l=slice(0,nk)).values)
+  salt_obs_eq = np.ma.masked_invalid(salt_obs.sel(yh=slice(-10,10)).isel(yh=j).isel(z_l=slice(0,nk)).values)
 
   release_workers(parallel, cluster, client)
 
   print('Equatorial Upper Ocean plots...')
   y = ds.yh.values
-  zz = ds.z_i[0:15].values
+  zz = ds.z_i[0:nk+1].values
   x = ds.xh.values
   [X, Z] = np.meshgrid(x, zz)
   z = 0.5 * ( Z[:-1] + Z[1:])
@@ -176,7 +183,7 @@ def driver(args):
 
   # y and z from model
   y_model = thetao.yh.values
-  z = ds.z_i[0:15].values
+  z = ds.z_i[0:nk+1].values
   [Y, Z_model] = np.meshgrid(y_model, z)
   z_model = 0.5 * ( Z_model[0:-1,:] + Z_model[1:,:] )
 
@@ -233,7 +240,7 @@ def driver(args):
   z_obs = 0.5 * ( Z_obs[:-1,:] + Z_obs[1:,:] )
 
   x_model = so.xh.values
-  z = ds.z_i[0:15].values
+  z = ds.z_i[0:nk+1].values
   [X, Z_model] = np.meshgrid(x_model, z)
   z_model = 0.5 * ( Z_model[:-1,:] + Z_model[1:,:] )
 

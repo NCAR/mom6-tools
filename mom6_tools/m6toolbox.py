@@ -10,6 +10,8 @@ from scipy.io import netcdf
 import xarray as xr
 from collections import OrderedDict
 import subprocess
+import warnings
+import os
 
 def filter_vars_2D_tracers(ds):
     """Keep only 2D variables at tracer points."""
@@ -40,6 +42,18 @@ def filter_vars(ds):
       ('time', 'rho2_l', 'yh', 'xq')
     }
     return ds.drop_vars([var for var in ds.data_vars if tuple(ds[var].dims) not in allowed_dims])
+
+def expand_path(path):
+  """Return path with surrounding whitespace stripped and $VARS and ~ expanded.
+
+  Raises ValueError if the result still contains '$', i.e. it references an
+  environment variable that is not defined, so a typo or missing variable fails
+  loudly instead of silently producing a literal '$USER' directory.
+  """
+  expanded = os.path.expanduser(os.path.expandvars(str(path).strip()))
+  if '$' in expanded:
+    raise ValueError(f"Undefined environment variable in path: {path!r} -> {expanded!r}")
+  return expanded
 
 def cime_xmlquery(caseroot, varname):
   """run CIME's xmlquery for varname in the directory caseroot, return the value"""
@@ -98,6 +112,38 @@ def check_time_interval(ti,tf,nc):
     raise SyntaxError('Selected start/end years outside the range of the dataset. Please fix that and run again.')
 
  return
+
+def check_vertical_levels(obs_z, model_z, tol=1.0e-3):
+  '''
+  Checks that obs and model are on the same vertical grid (up to rounding errors)
+  so that their levels can be matched by index.
+
+  Parameters
+  ----------
+  obs_z : 1D array-like (e.g., xarray.DataArray)
+    Obs layer depths [m].
+  model_z : 1D array-like (e.g., xarray.DataArray)
+    Model layer depths [m].
+  tol : float, optional
+    Maximum allowed absolute difference between obs and model depths [m]. Default is 1 mm.
+
+  Raises
+  ------
+  ValueError
+    If the number of levels differs or depths differ by more than tol.
+  '''
+  obs_z = np.asarray(obs_z)
+  model_z = np.asarray(model_z)
+  if obs_z.size != model_z.size:
+    raise ValueError('Obs has {} levels but model has {}'.format(obs_z.size, model_z.size))
+  max_dz = float(np.abs(obs_z - model_z).max())
+  if max_dz > tol:
+    raise ValueError('Obs and model layer depths differ by up to {:.6f} m '
+                     '(tolerance is {:g} m)'.format(max_dz, tol))
+  if not np.array_equal(obs_z, model_z):
+    warnings.warn('Obs and model layer depths are not identical (max difference '
+                  '{:.3g} m); using model z_l for obs.'.format(max_dz))
+  return
 
 def weighted_temporal_mean_vars(ds,attrs=None):
     """
@@ -533,7 +579,7 @@ def southOf(x, y, xy0, xy1):
   Y[Y>=0] = 1; Y[Y<=0] = 0
   return Y
 
-def genBasinMasks(x,y,depth,verbose=False, xda=False):
+def genBasinMasks(x=None,y=None,depth=None,verbose=False, xda=True, basin_from_file=None):
   """
   Returns masking for different regions.
 
@@ -552,11 +598,36 @@ def genBasinMasks(x,y,depth,verbose=False, xda=False):
     If True, print some stuff. Default is false.
 
   xda : boolean, optional
-    If True, returns an xarray Dataset. Default is false.
+    If True, returns a region-labeled xarray DataArray. If False, returns a plain
+    2D array of numeric basin codes. Note: codes 12-17 are overlapping sub-regions
+    and can only be represented when xda=True. They are absent from the plain array.
+    Default is true.
+
+  basin_from_file : str, optional
+    Path to a netCDF file with pre-computed basin masks (e.g. saved from a previous
+    genBasinMasks(..., xda=True) call). When given, x/y/depth are ignored and the
+    masks are loaded from this file instead of being computed. Requires xda=True.
+    Default is None.
 
   Returns
   -------
   """
+  if basin_from_file:
+    if not xda:
+      raise ValueError("basin_from_file requires xda=True.")
+    return xr.open_dataset(basin_from_file).to_array().squeeze(drop=True)
+
+  # Work with plain numpy arrays internally: the boolean-mask assignments below
+  # (e.g. depth[np.isnan(depth)] = 0.0, code[tmp>0] = N) raise
+  # "IndexError: 2-dimensional boolean indexing is not supported" if x/y/depth
+  # are passed in as xarray DataArrays instead of numpy arrays.
+  x = np.asarray(x)
+  y = np.asarray(y)
+  depth = np.asarray(depth)
+
+  # remove Nan's, otherwise genBasinMasks won't work
+  depth[np.isnan(depth)] = 0.0
+
   rmask_od = OrderedDict()
   rmask_od['Global'] = xr.where(depth > 0, 1.0, 0.0)
 
@@ -753,20 +824,56 @@ def genBasinMasks(x,y,depth,verbose=False, xda=False):
   #code1[tmp > 0] = 15
   #rmask_od['Maritime'] = xr.where(code1 == 15, 1.0, 0.0)
 
+  # Assuming boundary of Arctic Ocean is to the south of 80N
+  if verbose: print('Processing Arctic Ocean North of 80N ...')
+  tmp = (code == 4) & (y >= 80.)
+  code1[tmp] = 16
+  rmask_od['Arctic80N'] = xr.where(code1 == 16, 1.0, 0.0)
+
+  # Assuming boundary of Southern Ocean is to the north of 60S
+  if verbose: print('Processing Southern Ocean South of 60S ...')
+  tmp = (code == 1) & (y <= -60.)
+  code1[tmp] = 17
+  rmask_od['SouthernOcean60S'] = xr.where(code1 == 17, 1.0, 0.0)
+
+  # Southern Ocean South of Atlantic Ocean
+  if verbose: print('Processing Southern Ocean South of Atlantic Ocean ...')
+  tmp = (code1 == 17) & (x >= -60.) & (x <= 20.)
+  code1[tmp] = 18
+  rmask_od['SouthernOceanAtlantic'] = xr.where(code1 == 18, 1.0, 0.0)
+
+  # Southern Ocean South of Indian Ocean
+  if verbose: print('Processing Southern Ocean South of Indian Ocean ...')
+  tmp = (code1 == 17) & ((x >= 20.) & (x <= 73.) | (x >= -287.) & (x <= -245.))
+  code1[tmp] = 19
+  rmask_od['SouthernOceanIndian'] = xr.where(code1 == 19, 1.0, 0.0)
+
+  # Southern Ocean South of Australia/New Zealand
+  if verbose: print('Processing Southern Ocean South of Australia/New Zealand ...')
+  tmp = (code1 == 17) & (x >= -245.) & (x <= -195.)
+  code1[tmp] = 20
+  rmask_od['SouthernOceanAustralia'] = xr.where(code1 == 20, 1.0, 0.0)
+
+  # Southern Ocean South of Pacific Ocean
+  if verbose: print('Processing Southern Ocean South of Pacific Ocean ...')
+  tmp = (code1 == 17) & (x >= -195.) & (x <= -60.)
+  code1[tmp] = 21
+  rmask_od['SouthernOceanPacific'] = xr.where(code1 == 21, 1.0, 0.0)
+
   if verbose:
     print("""
   Basin codes:
   -----------------------------------------------------------
-  (0) Global              (7) Black Sea
-  (1) Southern Ocean      (8) Hudson Bay
-  (2) Atlantic Ocean      (9) Baltic Sea
-  (3) Pacific Ocean       (10) Red Sea
-  (4) Arctic Ocean        (11) Persian Gulf
-  (5) Indian Ocean        (12) Lab Sea
-  (6) Mediterranean Sea   (13) Baffin Bay
-                          (14) E Greenland
+  (0) Global              (7) Black Sea       (14) E Greenland
+  (1) Southern Ocean      (8) Hudson Bay      (15) Gulf of Mexico
+  (2) Atlantic Ocean      (9) Baltic Sea      (16) Arctic Ocean North of 80N
+  (3) Pacific Ocean       (10) Red Sea        (17) Southern Ocean South of 60S
+  (4) Arctic Ocean        (11) Persian Gulf   (18) Southern Ocean South of Atlantic
+  (5) Indian Ocean        (12) Lab Sea        (19) Southern Ocean South of Indian
+  (6) Mediterranean Sea   (13) Baffin Bay     (20) Southern Ocean South of Australia
+                                              (21) Southern Ocean South of Pacific
 
-  Important: basin codes overlap. Code 12 to 14 are only loaded if xda=True.
+  Important: basin codes overlap. Code 12 and above are only loaded if xda=True.
 
     """)
 

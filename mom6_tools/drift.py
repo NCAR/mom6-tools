@@ -7,33 +7,99 @@ Functions used to calculate the drift of scalars within defined regions and glob
 import xarray as xr
 import numpy as np
 import matplotlib.pyplot as plt
-from mom6_tools.ClimoGenerator import ClimoGenerator
 from mom6_tools.m6toolbox import genBasinMasks, add_global_attrs, weighted_temporal_mean
-from mom6_tools.m6toolbox import cime_xmlquery
-from mom6_tools.m6plot import ztplot, plot_stats_da, xyplot
-from mom6_tools.MOM6grid import MOM6grid
+from mom6_tools.m6toolbox import check_vertical_levels
+from mom6_tools.m6plot import ztplot
 from mom6_tools.DiagsCase import DiagsCase
 from datetime import datetime
 from mom6_tools.jobqueue import get_cluster, release_workers
 from mom6_tools.cli import get_parser
 from collections import OrderedDict
-import yaml, os, intake, nc_time_axis
+import os, intake, dask, nc_time_axis, warnings
+import gsw
+import argparse
 
 def parse_args():
   parser = get_parser(description='''Compute horizontal drift and/or RMS: model versus observations.''',
                       dates=False)
-  parser.add_argument('var', type=str,
-                      help='''Name of variable to be processed. Currently, only thetao or so are supported.''')
+  parser.add_argument('var', type=str, choices=['thetao', 'so', 'sigma2'],
+                      help='''Name of variable to be processed: thetao, so or sigma2. sigma2 (potential \
+                              density referenced to 2000 dbar, minus 1000 kg m-3) is the model's monthly \
+                              rhopot2 minus 1000 if available, or computed with gsw from the monthly thetao \
+                              and so if rhopot2 is not available; for observation datasets, it is computed \
+                              from the climatological thetao and so.''')
   parser.add_argument('--drift', action='store_true',
                       help='''Compute drift. Default is False''')
   parser.add_argument('--rms', action='store_true',
                       help='''Compute rms. Default is False''')
-  parser.add_argument('-o', '--obs', type=str, default='woa-2018-tx2_3v2-annual-all',
-                      help='''Name of observational product in the oce-catalog to compare against.
-                      Default is woa-2018-tx2_3v2-annual-all''')
+  parser.add_argument('-nw','--number_of_workers',  type=int, default=0,
+                      help='''Number of workers to use. Default=0 (serial).''')
+  parser.add_argument('-b','--basin',  type=str, default='',
+                      help='''Read basin code from file. Default is empty, \
+                              which will generate basin code using genBasinMasks.''')
+  parser.add_argument('-o','--obs', type=str, default=None,
+                      help='''Name of the observational dataset in the oce-catalog to compare against,  \
+                              or 'self' to compare against the model's own mean over reference years.  \
+                              Default is to use the value set in Obs:Drift in diag_config_yml_path,  \
+                              then Obs:WOA, and then woa-2018-tx2_3v2-annual-all if neither is set.''')
+  parser.add_argument('--ref_year_start', type=int, default=1,
+                      help='''First reference year if --obs self is used. Default is 1.''')
+  parser.add_argument('--ref_year_end', type=int, default=20,
+                      help='''Last reference year if --obs self is used. Default is 20.''')
+  parser.add_argument('--monthly', action=argparse.BooleanOptionalAction, default=None,
+                      help='''Use monthly model output (--monthly) or annual means weighted by days \
+                              in each month (--no-monthly). Default is set by TS: annual_mean in \
+                              diag_config_yml_path (annual means if not set).''')
   return parser.parse_args()
 
-def HorizontalMeanRmse_da(var, dims=('yh', 'xh'), weights=None, basins=None, debug=False):
+def compute_sigma2(ds):
+  """
+  Potential density anomaly referenced to 2000 dbar (sigma2).
+
+  If ds has rhopot2 (the model's own potential density referenced to 2000 dbar),
+  sigma2 is rhopot2 - 1000. Otherwise it is computed with TEOS-10 (gsw) from
+  potential temperature (thetao) and practical salinity (so).
+
+  In the gsw case, reference salinity (gsw.SR_from_SP) is used in place of absolute
+  salinity, so the absolute salinity anomaly (which depends on location and depth)
+  is left out. This needs no coordinates, and is closer to the model, which does not
+  carry the anomaly. It changes sigma2 by up to ~0.02 kg m-3, and mostly cancels in
+  model minus reference differences.
+
+  Parameters
+  ----------
+  ds : xarray.Dataset
+    Dataset with rhopot2 (kg m-3), or with thetao (degC) and so (psu), e.g. with
+    dims (time, z_l, yh, xh). Dask-backed variables stay lazy.
+
+  Returns
+  -------
+  sigma2 : xarray.DataArray
+    Potential density referenced to 2000 dbar, minus 1000 kg m-3 (in kg m-3),
+    with units, long_name and source (how it was obtained) attributes.
+
+  Raises
+  ------
+  ValueError
+    If ds has neither rhopot2 nor both thetao and so.
+  """
+  if 'rhopot2' in ds:
+    sigma2 = ds.rhopot2 - 1000.
+    source = 'rhopot2 (model potential density referenced to 2000 dbar) minus 1000 kg m-3'
+  elif {'thetao', 'so'} <= set(ds):
+    SA = gsw.SR_from_SP(ds.so)
+    CT = gsw.CT_from_pt(SA, ds.thetao)
+    sigma2 = gsw.sigma2(SA, CT)
+    source = 'computed with TEOS-10 (gsw) from thetao and so, using reference salinity'
+  else:
+    raise ValueError("sigma2 needs rhopot2, or thetao and so, in the dataset.")
+  print('sigma2:', source)
+  sigma2.attrs = {'units': 'kg m-3', 'long_name': 'potential density referenced to 2000 dbar, minus 1000 kg m-3',
+                  'source': source}
+  return sigma2
+
+def HorizontalMeanRmse_da(var, dims=('yh', 'xh'), weights=None, basins=None, debug=False,
+                          compute=True):
   """
   Wrapper for computing weighted horizontal root-mean-square error for DataArrays.
   This function includes the option to provide Basins masks, which returns RMSe
@@ -57,6 +123,11 @@ def HorizontalMeanRmse_da(var, dims=('yh', 'xh'), weights=None, basins=None, deb
 
   debug : boolean, optional
     If true, print stuff for debugging. Default is False.
+
+  compute : boolean, optional
+    If True, compute the result before returning it. If False, return it lazily,
+    e.g. to compute several results together with dask.compute. Only applies when
+    weights are provided. Default is True.
 
   Returns
   -------
@@ -82,7 +153,7 @@ def HorizontalMeanRmse_da(var, dims=('yh', 'xh'), weights=None, basins=None, deb
       total_weights = weights.sum(dim=dims)
       if debug: print('total weights is:', total_weights.values)
       out = rms_da(var, weights=weights, weights_sum=total_weights)
-      if debug: print('rmse is:', out.values)
+      if debug: print('rms is:', out)
 
     else:
       # regional reduction
@@ -110,21 +181,15 @@ def HorizontalMeanRmse_da(var, dims=('yh', 'xh'), weights=None, basins=None, deb
         total_weights = tmp_weights.sum(dim=dims)
         if debug: print('total weights is:', total_weights.values)
         rmask_od[str(reg.values)] = rms_da(var, weights=tmp_weights, weights_sum=total_weights)
-
         if debug: print('rms is:', rmask_od[str(reg.values)])
-      # create DataArray to store output
-      out = xr.DataArray(np.zeros((len(basins.region), var.shape[0], var.shape[1])),
-                         dims=(basins.dims[0], var.dims[0], var.dims[1]),
-                         coords={basins.dims[0]:list(rmask_od.keys()),
-                                 var.dims[0]: var.time,
-                                 var.dims[1]: var.z_l})
+
+      out = stack_regions(rmask_od, dim=basins.dims[0])
       if debug: print(out)
-      for i, rmask_field in enumerate(rmask_od.values()):
-        out.values[i,:,:] = rmask_field
 
-    return out
+    return out.compute() if compute else out
 
-def HorizontalMeanDiff_da(var, dims=('yh', 'xh'), weights=None, basins=None, debug=False):
+def HorizontalMeanDiff_da(var, dims=('yh', 'xh'), weights=None, basins=None, debug=False,
+                          compute=True):
   """
   Wrapper for computing weighted horizontal mean difference (model - obs) for DataArrays.
   This function includes the option to provide Basins masks, which returns horizontal mean
@@ -148,6 +213,11 @@ def HorizontalMeanDiff_da(var, dims=('yh', 'xh'), weights=None, basins=None, deb
 
   debug : boolean, optional
     If true, print stuff for debugging. Default False
+
+  compute : boolean, optional
+    If True, compute the result before returning it. If False, return it lazily,
+    e.g. to compute several results together with dask.compute. Only applies when
+    weights are provided. Default is True.
 
   Returns
   -------
@@ -195,19 +265,26 @@ def HorizontalMeanDiff_da(var, dims=('yh', 'xh'), weights=None, basins=None, deb
         # select weights to where region3d is one
         tmp_weights = weights.where(region3d == 1.0)
         total_weights = tmp_weights.sum(dim=dims)
+        if debug: print('total weights is:', total_weights.values)
         rmask_od[str(reg.values)] = mean_da(var, dims, weights=tmp_weights, weights_sum=total_weights)
         if debug: print('horizontal mean is:', rmask_od[str(reg.values)])
-      # create dataArray to store rmask_od
-      out = xr.DataArray(np.zeros((len(basins.region), var.shape[0], var.shape[1])),
-                         dims=(basins.dims[0], var.dims[0], var.dims[1]),
-                         coords={basins.dims[0]:list(rmask_od.keys()),
-                                 var.dims[0]: var.time,
-                                 var.dims[1]: var.z_l})
 
-    for i, rmask_field in enumerate(rmask_od.values()):
-      out.values[i,:,:] = rmask_field
+      out = stack_regions(rmask_od, dim=basins.dims[0])
+      if debug: print(out)
 
-    return out
+    return out.compute() if compute else out
+
+def stack_regions(rmask_od, dim):
+  '''
+  Stack the regional results in rmask_od (region name -> DataArray) along a new
+  dimension dim, without computing them. Assigning each region into a numpy array
+  instead would compute each one separately, reading all the input data once per
+  region.
+  '''
+  out = xr.concat(list(rmask_od.values()), dim=dim, coords='minimal', compat='override')
+  out[dim] = list(rmask_od.keys())
+  out.attrs = {}
+  return out
 
 def min_da(da, dims=('yh', 'xh')):
   """
@@ -541,13 +618,15 @@ def main(stream=False):
 
   # Read in the yaml file and create the case instance
   dcase = DiagsCase(args.diag_config_yml_path)
+  if not args.obs: args.obs = dcase.drift
   args.ts_start_date = dcase.ts_start_date
   args.ts_end_date = dcase.ts_end_date
+  if args.monthly is None: args.monthly = not dcase.annual_mean
 
   print('Casename is:', dcase.casename)
   print('Number of workers: ', args.number_of_workers)
 
-  args.z = dcase.get_fname('z')
+  args.z = dcase.get_fnames('z', args.ts_start_date, args.ts_end_date)
 
   args.pngdir = dcase.create_png_dir('Drift')
 
@@ -555,21 +634,13 @@ def main(stream=False):
   grd = dcase.get_grid(xrformat=True)
 
   try:
-    area = np.ma.masked_where(grd.wet == 0,grd.area_t)
-  except:
-    area = np.ma.masked_where(grd.wet == 0,grd.areacello)
-
-  try:
     depth = grd.depth_ocean.values
   except:
     depth = grd.deptho.values
 
   # Get masking for different regions
-  # remove Nan's, otherwise genBasinMasks won't work
-  depth[np.isnan(depth)] = 0.0
-  #basin_code = genBasinMasks(grd.geolon.values, grd.geolat.values, depth, xda=True)
-  # GMM
-  basins = xr.open_dataset('/glade/work/gmarques/cesm/tx2_3/basin_masks/basin_masks_tx2_3v2_20250318.nc').to_array()
+  if not args.basin : args.basin = dcase.basin_file
+  basins = genBasinMasks(grd.geolon.values, grd.geolat.values, depth, basin_from_file=args.basin)
 
   #select a few basins, namely, Global, MedSea,BalticSea,HudsonBay Arctic,
   # Pacific, Atlantic, Indian, Southern, LabSea and BaffinBay
@@ -577,9 +648,22 @@ def main(stream=False):
   # use all basins available
   #basins = basin_code
 
-  # load obs
-  catalog = intake.open_catalog(dcase.oce_cat)
-  obs = catalog[args.obs].to_dask()[args.var]
+  # load observation data if not self-referenced
+  if args.obs.lower() == 'self':
+    obs = None
+  else:
+    catalog = intake.open_catalog(dcase.oce_cat)
+    obs_ds = catalog[args.obs].to_dask()
+    if args.var == 'sigma2':
+      if not {'thetao', 'so'} <= set(obs_ds):
+        raise ValueError(f"sigma2 needs thetao and so in the obs dataset {args.obs}.")
+      obs = compute_sigma2(obs_ds[['thetao', 'so']])
+      warnings.warn(f"The obs sigma2 is computed from the climatological thetao and so of "
+                    f"{args.obs}, while the model sigma2 is from monthly rhopot2 (if available) "
+                    f"or monthly thetao and so, and then averaged. Since density is nonlinear in temperature and salinity, "
+                    f"part of the model - obs difference comes from this mismatch.")
+    else:
+      obs = obs_ds[args.var]
 
   # diff_rms
   horizontal_mean_diff_rms(grd, dcase, basins, args, obs,
@@ -589,10 +673,85 @@ def main(stream=False):
 
   return
 
+def self_reference(args, dcase, var, parallel=False):
+  '''
+  Build the reference field for obs = 'self': the time mean of the model output from
+  args.ref_year_start to args.ref_year_end (inclusive). If some of those years are missing,
+  the available ones are used and a warning is printed.
+
+  Parameters
+  ----------
+  args : object
+    Object with command line options (uses args.ref_year_start and args.ref_year_end).
+  dcase : case object
+    Object created using mom6_tools.DiagsCase; its 'z' stream files are read.
+  var : str
+    Name of the variable to average. For sigma2, it is first obtained from the
+    monthly rhopot2 or thetao and so (see compute_sigma2), then averaged.
+  parallel : bool, optional
+    Passed to xr.open_mfdataset.
+
+  Returns
+  -------
+  xarray.DataArray
+    Loaded 3D (z_l, yh, xh) reference field.
+
+  Raises
+  ------
+  ValueError
+    If ref_year_start > ref_year_end, or if the model output has no data in
+    that range.
+  '''
+  y0, y1 = args.ref_year_start, args.ref_year_end
+  if y0 > y1:
+    raise ValueError(f"--ref_year_start ({y0}) must not be greater than --ref_year_end ({y1}).")
+  nyrs = y1 - y0 + 1
+  start_date, end_date = f'{y0:04d}-01-01', f'{y1:04d}-12-31'
+  not_applicable = (f"obs is 'self' but no model output was found between {start_date} and "
+                    f"{end_date} (--ref_year_start/--ref_year_end), so the 'self' option is "
+                    f"not applicable for these years. Adjust the reference years, or use a "
+                    f"WOA observation instead (--obs or Obs: Drift in diag_config.yml).")
+
+  try:
+    files = dcase.get_fnames('z', start_date, end_date)
+  except FileNotFoundError:
+    raise ValueError(not_applicable) from None
+
+  print('Opening {} files for the self reference: {} ... {}'.format(len(files), files[0], files[-1]))
+  ds = xr.open_mfdataset(files, parallel=parallel,
+                         data_vars='minimal', compat='override', coords='minimal',
+                         chunks={'time': 12})
+  # also trims files that hold several years or have no date in their names
+  ds = ds.sel(time=slice(start_date, end_date))
+  if ds.sizes['time'] == 0:
+    raise ValueError(not_applicable)
+
+  if var == 'sigma2':
+    ds['sigma2'] = compute_sigma2(ds)
+
+  annual = weighted_temporal_mean(ds, var)
+  nfound = annual.sizes['time']
+  if nfound < nyrs:
+    warnings.warn(f"obs is 'self' but only {nfound} of the {nyrs} years between {start_date} "
+                  f"and {end_date} have model data. Using those {nfound} years for the "
+                  f"reference. Adjust --ref_year_start/--ref_year_end, or compare against a "
+                  f"WOA observation instead (--obs or Obs: Drift in diag_config.yml), to "
+                  f"avoid this warning.")
+
+  print(f'Building reference from {nfound} model years ({start_date} to {end_date})...')
+  # load: the reference is a single 3D field; keeping it lazy would recompute it
+  # in every downstream calculation
+  ref = annual.mean('time').load()
+  # years actually averaged (may be fewer than requested), for labels and metadata
+  years = annual.time.dt.year.values
+  ref.attrs['reference_years'] = f'{int(years.min()):04d}-{int(years.max()):04d}'
+
+  return ref
 
 def horizontal_mean_diff_rms(grd, dcase, basins, args, obs, jobqueue_config=None):
   '''
-   Compute horizontal mean difference and rms: model versus observations.
+   Compute horizontal mean difference and rms: model versus observations,
+   or the model's own mean over reference years if obs = 'self'.
 
    Parameters
   ----------
@@ -610,6 +769,11 @@ def horizontal_mean_diff_rms(grd, dcase, basins, args, obs, jobqueue_config=None
   args : object
     Object with command line options.
 
+  obs : DataArray or None
+    Observed field to compare against (for sigma2, computed from the obs thetao and so).
+    If None, the reference is built from the model itself with self_reference
+    (years args.ref_year_start to args.ref_year_end).
+
   Returns
   -------
     Plots horizontal mean difference and rms for different basins.
@@ -626,22 +790,17 @@ def horizontal_mean_diff_rms(grd, dcase, basins, args, obs, jobqueue_config=None
   parallel, cluster, client = get_cluster(args.number_of_workers, args=args,
                                           config=jobqueue_config)
 
-  def preprocess(ds, var):
-    if var not in ds:
-        ds[var] = xr.zeros_like(ds.h)
-    return ds
-
   # read dataset
   startTime = datetime.now()
   print('Reading dataset...')
   ds1 = xr.open_mfdataset(args.z, parallel=parallel,
                           data_vars='minimal', compat='override', coords='minimal',
                           chunks={'time': 12})
-
-  if (var not in ds1):
-    raise ValueError("The variable requested is not available in the history files of this simulation. \
-                     Only thetao and so are available at this time.")
-  ds = preprocess(ds1, var)
+  if var == 'sigma2':
+    ds1['sigma2'] = compute_sigma2(ds1)
+  elif var not in ds1:
+    raise ValueError(f"{var} is not available in the history files of this simulation.")
+  ds = ds1
 
   print(f'Selecting data between {args.ts_start_date} and {args.ts_end_date}...')
   ds = ds.sel(time=slice(args.ts_start_date, args.ts_end_date))
@@ -653,11 +812,30 @@ def horizontal_mean_diff_rms(grd, dcase, basins, args, obs, jobqueue_config=None
 
   print('Time elasped: ', datetime.now() - startTime)
 
-  # Compute annual mean time series
-  model = weighted_temporal_mean(ds,var)
+  if args.monthly:
+    # Keep the native (monthly) time series
+    model = ds[var]
+  else:
+    # Compute annual mean time series
+    model = weighted_temporal_mean(ds,var)
 
-  # set coordinates to the same as the model's
-  obs['xh'] = model.xh; obs['yh'] = model.yh;
+  if obs is None:
+    # Self-reference: mean of model years ref_year_start to ref_year_end, read independently
+    # of the TS window. Same files as the model, so the grids already match.
+    obs = self_reference(args, dcase, var, parallel=parallel)
+    ref_years = obs.attrs['reference_years']
+    ref_label = f'model yrs {ref_years}'                    # used in plot titles
+    ref_attr = f'self (model mean, years {ref_years})'     # 'obs' attribute in netCDF files
+  else:
+    ref_label = 'obs'
+    ref_attr = args.obs
+    # set coordinates to the same as the model's
+    obs['xh'] = model.xh; obs['yh'] = model.yh;
+
+    # Match obs and model levels by index: obs and model layer depths differ by
+    # rounding errors, so xarray's value-based alignment would silently drop levels.
+    check_vertical_levels(obs.z_l, model.z_l)
+    obs['z_l'] = model.z_l
 
   # compute difference
   diff = model - obs
@@ -677,27 +855,38 @@ def horizontal_mean_diff_rms(grd, dcase, basins, args, obs, jobqueue_config=None
     # Horizontal Mean difference (model - obs)
     description = 'Horizontal Mean drift for {}'.format(var)
     print('\n {}...'.format(description))
-    startTime = datetime.now()
     vname = '{}_drift'.format(var)
-    drift = HorizontalMeanDiff_da(diff,weights=area3d_masked, basins=basins3d, debug=args.debug).rename(vname)
-    print('Time elasped: ', datetime.now() - startTime)
+    drift = HorizontalMeanDiff_da(diff,weights=area3d_masked, basins=basins3d, debug=args.debug,
+                                  compute=False).rename(vname)
 
   if args.rms:
     # Horizontal Mean rms (model - obs)
     description = 'Horizontal RMSE for {}'.format(var)
     print('\n {}...'.format(description))
-    startTime = datetime.now()
     vname = '{}_rms'.format(var)
-    rms = HorizontalMeanRmse_da(diff,weights=area3d_masked, basins=basins3d, debug=args.debug).rename(vname)
-    print('Time elasped: ', datetime.now() - startTime)
+    rms = HorizontalMeanRmse_da(diff,weights=area3d_masked, basins=basins3d, debug=args.debug,
+                                compute=False).rename(vname)
+
+  # compute all regions, drift and rms together: one pass over the model output
+  print('\n Computing...')
+  startTime = datetime.now()
+  if args.drift and args.rms:
+    drift, rms = dask.compute(drift, rms)
+  elif args.drift:
+    drift = drift.compute()
+  elif args.rms:
+    rms = rms.compute()
+  print('Time elasped: ', datetime.now() - startTime)
 
   release_workers(parallel, cluster, client)
 
   print('Saving netCDF files...')
   attrs = {'casename': dcase.casename,
            'description': description,
-           'obs': args.obs,
+           'obs': ref_attr,
            'module': os.path.basename(__file__)}
+  if var == 'sigma2':
+    attrs['sigma2_source'] = ds['sigma2'].attrs['source']
 
   if args.drift:
     add_global_attrs(drift,attrs)
@@ -712,8 +901,10 @@ def horizontal_mean_diff_rms(grd, dcase, basins, args, obs, jobqueue_config=None
     if args.drift:
       if var == 'thetao':
         clim_diff = (-3,3)
-      else:
+      elif var == 'so':
         clim_diff = (-1.5,1.5)
+      elif var == 'sigma2':
+        clim_diff = (-1,1)
 
       print('Generating plots for {} drift...', str(var))
       for reg in drift.region:
@@ -724,7 +915,7 @@ def horizontal_mean_diff_rms(grd, dcase, basins, args, obs, jobqueue_config=None
           splitscale =  [0., -1000., -drift_reg.z_l.max()]
 
         savefig_diff=os.path.join(args.pngdir, str(dcase.casename)+'_'+str(reg.values)+'_{}_drift.png'.format(var))
-        vname = ', {} [{}], diff (model - obs)'.format(var,units)
+        vname = ', {} [{}], diff (model - {})'.format(var,units,ref_label)
         ztplot(drift_reg.values, drift_reg.time.values, drift_reg.z_l.values*-1, ignore=np.nan, splitscale=splitscale,
                suptitle=dcase.casename, contour=True, title= str(reg.values) + vname,
                extend='both', colormap='dunnePM', autocenter=True, tunits='Year', show=False, clim=clim_diff,
@@ -734,8 +925,10 @@ def horizontal_mean_diff_rms(grd, dcase, basins, args, obs, jobqueue_config=None
     if args.rms:
       if var == 'thetao':
         clim_rms = (0,6)
-      else:
+      elif var == 'so':
         clim_rms = (0,3)
+      elif var == 'sigma2':
+        clim_rms = (0,2)
 
       print('Generating plots for {} rms...', str(var))
       for reg in rms.region:
@@ -746,7 +939,7 @@ def horizontal_mean_diff_rms(grd, dcase, basins, args, obs, jobqueue_config=None
           splitscale =  [0., -1000., -rms_reg.z_l.max()]
 
         savefig_rms=os.path.join(args.pngdir, str(dcase.casename)+'_'+str(reg.values)+'_{}_rms.png'.format(var))
-        vname = ', {} [{}], rms (model - obs)'.format(var,units)
+        vname = ', {} [{}], rms (model - {})'.format(var,units,ref_label)
 
         ztplot(rms_reg.values, rms_reg.time.values, rms_reg.z_l.values*-1, ignore=np.nan, splitscale=splitscale,
                suptitle=dcase.casename, contour=True, title= str(reg.values) + vname,

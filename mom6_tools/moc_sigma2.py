@@ -17,6 +17,9 @@ from mom6_tools.DiagsCase import DiagsCase
 
 def parse_args():
   parser = get_parser(description='''Script for plotting meridional overturning circulation.''')
+  parser.add_argument('-b','--basin',  type=str, default='',
+                      help='''Read basin code from file. Default is empty, \
+                              which will generate basin code using genBasinMasks.''')
   return parser.parse_args()
 
 def main():
@@ -41,8 +44,11 @@ def main():
   if not args.start_date : args.start_date = dcase.start_date
   if not args.end_date : args.end_date = dcase.end_date
 
+  # annual means are computed before selecting by date: keep the whole last year
+  fend = f"{str(args.end_date)[:4]}-12-31" if args.end_date else None
+
   # file names are provided via yaml
-  args.sigma2 = dcase.get_fname('rho2')
+  args.sigma2 = dcase.get_fnames('rho2', args.start_date, fend)
   args.label = dcase.label
 
   # read grid info
@@ -54,9 +60,8 @@ def main():
   except:
     depth = grd.deptho
 
-  # remote Nan's, otherwise genBasinMasks won't work
-  depth[np.isnan(depth)] = 0.0
-  basin_code_xr = m6toolbox.genBasinMasks(grd.geolon, grd.geolat, depth, verbose=False, xda=True)
+  if not args.basin : args.basin = dcase.basin_file
+  basin_code_xr = m6toolbox.genBasinMasks(grd.geolon, grd.geolat, depth, basin_from_file=args.basin)
 
   # create a grid using xgcm
   coords = {

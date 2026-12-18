@@ -1,7 +1,6 @@
 #!/usr/bin/env python
 
 import os
-import yaml
 import xarray as xr
 import numpy as np
 import glob
@@ -16,6 +15,7 @@ from mom6_tools.m6toolbox import weighted_temporal_mean_vars, add_global_attrs
 from mom6_tools.m6toolbox import filter_vars_2D_tracers
 from mom6_tools.m6toolbox import replace_cell_content
 from mom6_tools.DiagsCase import DiagsCase
+from mom6_tools.m6toolbox import genBasinMasks
 
 # Suppress warnings
 warnings.filterwarnings("ignore")
@@ -27,6 +27,12 @@ def parse_args():
                         each region.''',
                         dates=False,
                         workers=False)
+    parser.add_argument('-b', '--basin', type=str, default='', help='Read basin code from file. Default is empty, '
+                        'which will generate basin code using genBasinMasks.')
+    parser.add_argument('--monthly', action=argparse.BooleanOptionalAction, default=None,
+                        help='Use monthly model output (--monthly) or annual means weighted by days in each '
+                             'month (--no-monthly). Default is set by TS: annual_mean in config_yml '
+                             '(annual means if not set).')
     parser.add_argument('-v', '--variable', type=str, default='',
                         help='''Variable to be processed (default is empty, it will process all 2D variables on
                         tracer points).''')
@@ -35,9 +41,10 @@ def parse_args():
     return parser.parse_args()
 
 # Function to submit PBS script for each variable
-def submit_pbs_script(var, fname):
+def submit_pbs_script(var, fname, monthly=False):
     """Create and submit a PBS script for generating area-weighted mean time series."""
 
+    flag = ' --monthly' if monthly else ' --no-monthly'
     pbs_script = textwrap.dedent(f"""\
     #!/bin/bash
     #PBS -N {fname}_{var}
@@ -51,7 +58,7 @@ def submit_pbs_script(var, fname):
     module load conda
     conda activate mom6-tools
 
-    mom6-tools_compute_basin_reductions diag_config.yml -v {var} -f {fname}
+    mom6-tools_compute_basin_reductions diag_config.yml -v {var} -f {fname}{flag}
     """)
 
     # Create the directory if it does not exist
@@ -78,7 +85,7 @@ def remove_m2_from_units(units):
     """
     return re.sub(r"\s*m-2\s*", " ", units).strip()
 
-def process_dataset(ds1, basin_code, area, output_dir, casename, dataset_label, ts_start_date=None, ts_end_date=None):
+def process_dataset(ds1, basin_code, area, output_dir, casename, dataset_label, ts_start_date=None, ts_end_date=None, monthly=False):
     """Compute area-weighted mean and integral time series for all 2D variables in the given dataset."""
 
     print(f'Selecting data between {ts_start_date} and {ts_end_date}...')
@@ -89,10 +96,14 @@ def process_dataset(ds1, basin_code, area, output_dir, casename, dataset_label, 
 
     print(f'Processing data from {start_date} to {end_date}')
 
-    print(f'Computing annual mean...')
-    startTime = datetime.now()
-    ds_ann = weighted_temporal_mean_vars(ds_sel)
-    print('Time elasped: ', datetime.now() - startTime)
+    if monthly:
+      # Keep the native (monthly) time series
+      ds_ann = ds_sel
+    else:
+      print(f'Computing annual mean...')
+      startTime = datetime.now()
+      ds_ann = weighted_temporal_mean_vars(ds_sel)
+      print('Time elasped: ', datetime.now() - startTime)
 
     # Iterate over all variables and save to separate files
     print(f'Iterate over all variables and save to separate files...')
@@ -162,17 +173,15 @@ def main():
 
     # Read in the yaml file and create the case instance
     dcase = DiagsCase(args.diag_config_yml_path)
-    stream = dcase.get_fname(fname)
+    stream = dcase.get_fnames(fname, dcase.ts_start_date, dcase.ts_end_date)
 
     args.casename = dcase.casename
     ocn_diag_root = dcase.ocn_diag_root
-
+    if args.monthly is None: args.monthly = not dcase.annual_mean
+  
     print('Casename is:', args.casename)
     print('Variable is:', variable)
     print('Stream is:', stream)
-
-    # GMM, update this
-    basin_code = xr.open_dataset('/glade/work/gmarques/cesm/tx2_3/basin_masks/basin_masks_tx2_3v2_20250318.nc')['basin_masks']
 
     # read grid info
     grd = dcase.get_grid(xrformat=True)
@@ -181,6 +190,14 @@ def main():
       area = xr.where(grd.wet == 1, grd.area_t, 0.)
     except:
       area = xr.where(grd.wet == 1, grd.areacello, 0.)
+    try:
+      depth = grd.depth_ocean.values
+    except:
+      depth = grd.deptho.values
+
+    # Get masking for different regions
+    if not args.basin : args.basin = dcase.basin_file
+    basin_code = genBasinMasks(grd.geolon.values, grd.geolat.values, depth, basin_from_file=args.basin)
 
     ts_path = os.path.normpath(os.path.join(ocn_diag_root, '..', 'notebooks', 'ts'))
     os.makedirs(ts_path, exist_ok=True)
@@ -190,7 +207,7 @@ def main():
       print("The variable is an empty string. Processing all variables in {}".format(stream))
 
       # Select all files that contain 'native' in their name
-      file = glob.glob(stream)[0]
+      file = stream[0]
 
       if args.debug:
         print(f'file: {file}')
@@ -225,7 +242,7 @@ def main():
       # Loop over the variables in the dataset and submit a PBS job for each
       for var in ds_file.data_vars:
         # Submit a PBS script for the variable
-        submit_pbs_script(var, fname)
+        submit_pbs_script(var, fname, monthly=args.monthly)
 
     else:
       print(f'Processing {variable}')
@@ -247,7 +264,7 @@ def main():
 
       # Process variable in dataset
       process_dataset(ds, basin_code, area, ocn_diag_root, args.casename, fname,
-                       ts_start_date=dcase.ts_start_date, ts_end_date=dcase.ts_end_date)
+                       ts_start_date=dcase.ts_start_date, ts_end_date=dcase.ts_end_date, monthly=args.monthly)
 
       print(f'Generating notebook for {variable}')
       long_name = ds[variable].long_name
@@ -258,12 +275,10 @@ def main():
       template_path = os.path.join(script_dir, 'nb_templates', 'ts.ipynb')
       cwd = os.getcwd()
       os.chdir(ts_path)
-      file_in  = f"template.ipynb"
       file_out = f"{variable}.ipynb"
-      #cmd = f"papermill {file_in} {file_out} -p variable {variable}"
       cmd = f"papermill {template_path} {file_out} -p variable {variable} -p long_name '{long_name}'"
       print(cmd)
-      file_out = os.path.join(ts_path, f'{variable}.ipynb')
+      file_out = os.path.join(ts_path, file_out)
       subprocess.run(cmd, shell=True, check=True)
       replace_cell_content(file_out, variable, file_out)
       os.chdir(cwd)
