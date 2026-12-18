@@ -145,61 +145,31 @@ def check_vertical_levels(obs_z, model_z, tol=1.0e-3):
                   '{:.3g} m); using model z_l for obs.'.format(max_dz))
   return
 
-def weighted_temporal_mean_vars(ds,attrs=None):
+def weighted_temporal_mean_vars(ds, attrs=None):
     """
-    Loop over all data_vars is ds and compute a weighted
-    annual temporal mean using the days in each month
+    Annual means of all data_vars in ds, weighting each month by its number of days
+    (time.dt.days_in_month). NaNs are skipped: each annual mean is divided by the
+    summed weights of the valid values only. Stays lazy for dask-backed data.
+    Each variable keeps its attributes, plus reduction_method. Global attributes are
+    set to attrs if given, and left empty otherwise.
     """
-    ds_list = []
-    vnames = []
-    for i, var in zip(range(len(ds.data_vars)), ds.data_vars):
-      ds_list.append(weighted_temporal_mean(ds,var))
-      vnames.append(var)
-      ds_list[i].attrs = ds[var].attrs
-      ds_list[i].attrs['reduction_method']='annual mean weighted by days in each month'
-
-    # convert ds_list to dataset
-    for i, var in zip(range(len(vnames)),ds.data_vars):
-      if (i == 0):
-        ds_out = ds_list[i].to_dataset(name=vnames[i])
-      else:
-        ds_out[vnames[i]] = ds_list[i]
-
-      ds_out[vnames[i]].attrs = ds_list[i].attrs
-
-    if attrs:
-      ds_out.attrs = attrs
-
+    w = ds.time.dt.days_in_month
+    ds_out = (ds * w).resample(time="YS").sum() / w.where(ds.notnull()).resample(time="YS").sum()
+    for var in ds.data_vars:
+      ds_out[var].attrs = {**ds[var].attrs,
+                           'reduction_method': 'annual mean weighted by days in each month'}
+    ds_out.attrs = attrs or {}
     return ds_out
 
 def weighted_temporal_mean(ds, var):
     """
-    weight by days in each month
+    Annual means of ds[var], weighting each month by its number of days
+    (see weighted_temporal_mean_vars). Keeps the attributes of ds[var], without
+    reduction_method: callers often reduce the result further (e.g. a time mean).
     """
-    # Determine the month length
-    month_length = ds.time.dt.days_in_month
-
-    # Calculate the weights
-    wgts = month_length.groupby("time.year") / month_length.groupby("time.year").sum()
-
-    # Make sure the weights in each year add up to 1
-    np.testing.assert_allclose(wgts.groupby("time.year").sum(xr.ALL_DIMS), 1.0)
-
-    # Subset our dataset for our variable
-    obs = ds[var]
-
-    # Setup our masking for nan values
-    cond = obs.isnull()
-    ones = xr.where(cond, 0.0, 1.0)
-
-    # Calculate the numerator
-    obs_sum = (obs * wgts).resample(time="YS").sum(dim="time")
-
-    # Calculate the denominator
-    ones_out = (ones * wgts).resample(time="YS").sum(dim="time")
-
-    # Return the weighted average
-    return obs_sum / ones_out
+    da = weighted_temporal_mean_vars(ds[[var]])[var]
+    da.attrs.pop('reduction_method')
+    return da
 
 def add_global_attrs(ds,attrs):
   """
