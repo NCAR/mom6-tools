@@ -200,7 +200,8 @@ def main():
     if not args.basin : args.basin = dcase.basin_file
     basin_code = genBasinMasks(grd.geolon.values, grd.geolat.values, depth, basin_from_file=args.basin)
 
-    ts_path = os.path.normpath(os.path.join(ocn_diag_root, '..', 'notebooks', 'ts'))
+    # Notebooks go in notebooks/ next to diag_config.yml, where the template's 'from misc import *' finds misc.py
+    ts_path = os.path.join(os.path.dirname(os.path.abspath(args.diag_config_yml_path)), 'notebooks', 'ts')
     os.makedirs(ts_path, exist_ok=True)
     print(f"created {ts_path}")
 

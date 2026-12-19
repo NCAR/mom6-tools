@@ -151,7 +151,8 @@ def main():
     print('Variable is:', variable)
     print('Stream is:', stream)
 
-    climo_path = os.path.normpath(os.path.join(ocn_diag_root, '..', '..', 'notebooks', f'climo_{fname}'))
+    # Notebooks go in notebooks/ next to diag_config.yml, where the template's 'from misc import *' finds misc.py
+    climo_path = os.path.join(os.path.dirname(os.path.abspath(args.diag_config_yml_path)), 'notebooks', f'climo_{fname}')
     os.makedirs(climo_path, exist_ok=True)
 
     if not variable:
