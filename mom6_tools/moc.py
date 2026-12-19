@@ -105,22 +105,14 @@ def main():
          'casename': args.casename
          }
 
-  # compute annual means first since this will also be used in the time series
-  print('Computing annual means...')
+  # time mean for the time mean plots
+  print('Computing time mean between {} and {}...'.format(args.start_date, args.end_date))
   startTime = datetime.now()
+  ds_mean = m6toolbox.time_mean(ds, args.start_date, args.end_date).compute()
+  print('Time elasped: ', datetime.now() - startTime)
+
+  # annual means for the time series plots
   ds_ann = m6toolbox.weighted_temporal_mean_vars(ds, attrs=attrs)
-  print('Time elasped: ', datetime.now() - startTime)
-
-  # Select data between the start and end dates for time mean plots
-  startTime = datetime.now()
-  print('Selecting data between {} and {}...'.format(args.start_date, args.end_date))
-  ds_sel = ds_ann.sel(time=slice(args.start_date, args.end_date))
-  print('Time elasped: ', datetime.now() - startTime)
-
-  print('Computing time mean...')
-  startTime = datetime.now()
-  ds_mean = ds_sel.mean('time').compute()
-  print('Time elasped: ', datetime.now() - startTime)
 
   # Select data between the start and end dates for time series plots
   startTime = datetime.now()

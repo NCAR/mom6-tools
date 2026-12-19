@@ -10,7 +10,7 @@ from mom6_tools.jobqueue import add_jobqueue_args, get_cluster, release_workers
 import momlevel as ml
 from mom6_tools import m6plot
 from mom6_tools.DiagsCase import DiagsCase
-from mom6_tools.m6toolbox import weighted_temporal_mean_vars
+from mom6_tools.m6toolbox import time_mean
 from mom6_tools.m6toolbox import add_global_attrs
 from mom6_tools.m6toolbox import cime_xmlquery
 from mom6_tools.m6toolbox import geoslice
@@ -92,25 +92,9 @@ def main(stream=False):
 
   print('Time elasped: ', datetime.now() - startTime)
 
-  print('Selecting data between {} and {}...'.format(args.start_date, args.end_date))
+  print('Computing time mean between {} and {}...'.format(args.start_date, args.end_date))
   startTime = datetime.now()
-  ds_sel = ds.sel(time=slice(args.start_date, args.end_date))
-  print('Time elasped: ', datetime.now() - startTime)
-
-  attrs =  {
-         'description': 'Annual mean thetao, so and volcello',
-         'reduction_method': 'annual mean weighted by days in each month',
-         'casename': args.casename
-         }
-
-  print('Computing annual means...')
-  startTime = datetime.now()
-  ds_ann =  weighted_temporal_mean_vars(ds_sel,attrs=attrs)
-  print('Time elasped: ', datetime.now() - startTime)
-
-  print('Computing time mean...')
-  startTime = datetime.now()
-  ds_mean = ds_ann.mean('time').load()
+  ds_mean = time_mean(ds, args.start_date, args.end_date).load()
   print('Time elasped: ', datetime.now() - startTime)
 
   # N2 and PV
