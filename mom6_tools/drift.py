@@ -32,8 +32,6 @@ def parse_args():
                       help='''Compute drift. Default is False''')
   parser.add_argument('--rms', action='store_true',
                       help='''Compute rms. Default is False''')
-  parser.add_argument('-nw','--number_of_workers',  type=int, default=0,
-                      help='''Number of workers to use. Default=0 (serial).''')
   parser.add_argument('-b','--basin',  type=str, default='',
                       help='''Read basin code from file. Default is empty, \
                               which will generate basin code using genBasinMasks.''')

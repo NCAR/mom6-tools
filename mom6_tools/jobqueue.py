@@ -149,8 +149,9 @@ def resolve_jobqueue_kwargs(cluster_class, args={}, config={}):
       kwargs[key] = cli_value  
     else:  
       kwargs[key] = config.get(key) 
-    # Expand env vars such as $USER and $PBS_ACCOUNT
-    if isinstance(kwargs[key], str):
+    # Expand env vars such as $USER and $PBS_ACCOUNT. local_directory is left as is so that
+    # each worker's job script expands it, e.g. $TMPDIR or $PBS_JOBID of the worker job.
+    if isinstance(kwargs[key], str) and key != 'local_directory':
       kwargs[key] = os.path.expandvars(kwargs[key])
   return kwargs
 

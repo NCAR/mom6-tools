@@ -27,10 +27,14 @@ def parse_args():
                         help='''Name of the history file stream (default is z)''')
     parser.add_argument('-b', '--basin', type=str, default='', help='Read basin code from file. Default is empty, '
                         'which will generate basin code using genBasinMasks.')
+    parser.add_argument('--mem', type=str, default='10GB',
+                        help='''Memory for each per-variable PBS job, e.g. 20GB (default is 10GB).''')
+    parser.add_argument('--account', type=str, default='p93300012',
+                        help='''Account for each per-variable PBS job (default is p93300012).''')
     return parser.parse_args()
 
 # Function to submit PBS script for each variable
-def submit_pbs_script(var, fname, start_date='', end_date=''):
+def submit_pbs_script(var, fname, start_date='', end_date='', mem='10GB', account='p93300012'):
     """Create and submit a PBS script for generating climatology.
 
     start_date and end_date (if not empty) are passed on as -sd and -ed, so the job
@@ -40,8 +44,8 @@ def submit_pbs_script(var, fname, start_date='', end_date=''):
     pbs_script = textwrap.dedent(f"""\
     #!/bin/bash
     #PBS -N {fname}_{var}
-    #PBS -A p93300012
-    #PBS -l select=1:ncpus=1:mem=4GB
+    #PBS -A {account}
+    #PBS -l select=1:ncpus=1:mem={mem}
     #PBS -l walltime=06:00:00
     #PBS -q casper
     #PBS -o {fname}/{fname}_{var}.o
@@ -188,7 +192,7 @@ def main():
       # Loop over the variables in the dataset and submit a PBS job for each
       for var in ds_file.data_vars:
         # Submit a PBS script for the variable
-        submit_pbs_script(var, fname, args.start_date, args.end_date)
+        submit_pbs_script(var, fname, args.start_date, args.end_date, args.mem, args.account)
 
     else:
       print("The variable is not an empty string.")
