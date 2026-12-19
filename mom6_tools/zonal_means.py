@@ -7,10 +7,12 @@ import numpy as np
 import xarray as xr
 import intake
 from datetime import datetime
-from mom6_tools.jobqueue import add_jobqueue_args, get_cluster, release_workers
+from mom6_tools.jobqueue import get_cluster, release_workers
 from mom6_tools.DiagsCase import DiagsCase
 from mom6_tools.m6toolbox import weighted_temporal_mean_vars, add_global_attrs, check_vertical_levels
+from mom6_tools.cli import get_parser
 import gsw
+import argparse
 
 # Circumpolar region plus the five Antarctic sea-ice sectors. Bounds are (west, east) in degrees east; a sector
 # holds west <= lon < east (mod 360), so the five sectors tile the circumpolar region exactly.
@@ -23,21 +25,13 @@ SECTORS = {'Weddell': (-60., 20.),
 SIG2_LEVELS = [35.5, 36.0, 36.5, 36.8, 36.9, 37.0, 37.05, 37.1, 37.15]   # sigma2 contours drawn on the sections
 
 def options():
-  try: import argparse
-  except: raise Exception('This version of python is not new enough. python 2.7 or newer is required.')
-  parser = argparse.ArgumentParser(description='''Computes Southern Ocean volume-weighted zonal-mean sections \
+  parser = get_parser(description='''Computes Southern Ocean volume-weighted zonal-mean sections \
            of thetao, so and sigma2 (the model rhopot2 if available, otherwise TEOS-10 from the monthly \
            thetao and so) averaged between start_date and end_date, for the region south of lat_max and the \
            five Antarctic sea-ice sectors (Weddell, Indian, WestPacific, Ross, AmundsenBellingshausen), and \
            compares them with a reference (an obs dataset, or the model's own mean over reference years with \
            --obs self). Model minus reference is saved in OCN_DIAG_ROOT/<casename>_zonal_means.nc and plotted \
            in <png_dir>/zonal_means/ (png_dir from Misc in diag_config_yml_path, default PNG).''')
-  parser.add_argument('diag_config_yml_path', type=str, help='''Full path to the yaml file  \
-                      describing the run and diagnostics to be performed.''')
-  parser.add_argument('-sd','--start_date', type=str, default='',
-                      help='''Start date to compute averages. Default is the Avg start_date in diag_config_yml_path''')
-  parser.add_argument('-ed','--end_date', type=str, default='',
-                      help='''End date to compute averages. Default is the Avg end_date in diag_config_yml_path''')
   parser.add_argument('-o','--obs', type=str, default=None,
                       help='''Name of the dataset in the oce-catalog to compare against (it needs thetao and so \
                               on the model grid), or 'self' to compare against the model's own mean over \
@@ -49,14 +43,8 @@ def options():
                       help='''Last reference year if --obs self is used. Default is 20.''')
   parser.add_argument('-lat','--lat_max', type=float, default=-30.,
                       help='''Northern limit (default -30).''')
-  parser.add_argument('-nw','--number_of_workers',  type=int, default=0,
-                      help='''Number of workers to use. Default=0 (serial).''')
-  parser.add_argument('-debug',   help='''Add priting statements for debugging purposes''',
-                      action="store_true")
 
-  add_jobqueue_args(parser)
-  cmdLineArgs = parser.parse_args()
-  return cmdLineArgs
+  return parser.parse_args()
 
 def in_sector(lon, west, east):
   """True where west <= lon < east, all taken mod 360 (works across the dateline and the 0/360 seam)."""

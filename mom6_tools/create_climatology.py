@@ -7,8 +7,9 @@ import numpy as np
 import glob
 import textwrap
 import subprocess
-import argparse, warnings
+import warnings
 from datetime import datetime
+from mom6_tools.cli import get_parser
 from mom6_tools.m6toolbox import weighted_temporal_mean_vars, add_global_attrs
 from mom6_tools.m6toolbox import filter_vars, replace_cell_content
 from mom6_tools.MOM6grid import MOM6grid
@@ -18,19 +19,22 @@ from mom6_tools.DiagsCase import DiagsCase
 warnings.filterwarnings("ignore")
 
 def parse_args():
-    parser = argparse.ArgumentParser(description='Create monthly climatology and averages for datasets.')
-    parser.add_argument('config_yml', type=str, help='Path to YAML configuration file.')
-    parser.add_argument('-v', '--variable', type=str, default='', help='Variable to be processed (default is empty).')
-    parser.add_argument('-f', '--fname', type=str, default='z', help='Name of the history file stream (default is z)')
-    parser.add_argument('-sd', '--start_date', type=str, default='', help='Start date for averaging (YYYY-MM-DD).')
-    parser.add_argument('-ed', '--end_date', type=str, default='', help='End date for averaging (YYYY-MM-DD).')
+    parser = get_parser(description='''Create monthly climatology and averages for datasets.''',
+                        workers=False)
+    parser.add_argument('-v', '--variable', type=str, default='',
+                        help='''Variable to be processed (default is empty).''')
+    parser.add_argument('-f', '--fname', type=str, default='z',
+                        help='''Name of the history file stream (default is z)''')
     parser.add_argument('-b', '--basin', type=str, default='', help='Read basin code from file. Default is empty, '
-                         'which will generate basin code using genBasinMasks.')
-    parser.add_argument('-debug', action='store_true', help='Enable debug mode.')
+                        'which will generate basin code using genBasinMasks.')
+    parser.add_argument('--mem', type=str, default='10GB',
+                        help='''Memory for each per-variable PBS job, e.g. 20GB (default is 10GB).''')
+    parser.add_argument('--account', type=str, default='p93300012',
+                        help='''Account for each per-variable PBS job (default is p93300012).''')
     return parser.parse_args()
 
 # Function to submit PBS script for each variable
-def submit_pbs_script(var, fname, start_date='', end_date=''):
+def submit_pbs_script(var, fname, start_date='', end_date='', mem='10GB', account='p93300012'):
     """Create and submit a PBS script for generating climatology.
 
     start_date and end_date (if not empty) are passed on as -sd and -ed, so the job
@@ -40,8 +44,8 @@ def submit_pbs_script(var, fname, start_date='', end_date=''):
     pbs_script = textwrap.dedent(f"""\
     #!/bin/bash
     #PBS -N {fname}_{var}
-    #PBS -A p93300012
-    #PBS -l select=1:ncpus=1:mem=4GB
+    #PBS -A {account}
+    #PBS -l select=1:ncpus=1:mem={mem}
     #PBS -l walltime=06:00:00
     #PBS -q casper
     #PBS -o {fname}/{fname}_{var}.o
@@ -131,7 +135,7 @@ def main():
     fname = args.fname
 
     # Read in the yaml file and create the case instance
-    dcase = DiagsCase(args.config_yml)
+    dcase = DiagsCase(args.diag_config_yml_path)
     start_date = args.start_date or dcase.start_date
     end_date = args.end_date or dcase.end_date
     stream = dcase.get_fnames(fname, start_date, end_date)
@@ -147,7 +151,8 @@ def main():
     print('Variable is:', variable)
     print('Stream is:', stream)
 
-    climo_path = os.path.normpath(os.path.join(ocn_diag_root, '..', '..', 'notebooks', f'climo_{fname}'))
+    # Notebooks go in notebooks/ next to diag_config.yml, where the template's 'from misc import *' finds misc.py
+    climo_path = os.path.join(os.path.dirname(os.path.abspath(args.diag_config_yml_path)), 'notebooks', f'climo_{fname}')
     os.makedirs(climo_path, exist_ok=True)
 
     if not variable:
@@ -188,7 +193,7 @@ def main():
       # Loop over the variables in the dataset and submit a PBS job for each
       for var in ds_file.data_vars:
         # Submit a PBS script for the variable
-        submit_pbs_script(var, fname, args.start_date, args.end_date)
+        submit_pbs_script(var, fname, args.start_date, args.end_date, args.mem, args.account)
 
     else:
       print("The variable is not an empty string.")

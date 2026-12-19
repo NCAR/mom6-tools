@@ -3,12 +3,13 @@
 import xarray as xr
 import numpy as np
 import matplotlib.pyplot as plt
-import warnings, os, yaml, argparse, intake
+import warnings, os, yaml, intake
 import pandas as pd
 from collections import OrderedDict
 import dask
 from datetime import datetime, date
-from mom6_tools.jobqueue import add_jobqueue_args, get_cluster, release_workers
+from mom6_tools.jobqueue import get_cluster, release_workers
+from mom6_tools.cli import get_parser
 from mom6_tools.m6toolbox import add_global_attrs, genBasinMasks, weighted_temporal_mean_vars
 from mom6_tools.m6toolbox import cime_xmlquery, check_vertical_levels
 from mom6_tools.m6plot import xycompare, polarcomparison, chooseColorLevels
@@ -16,24 +17,9 @@ from mom6_tools.MOM6grid import MOM6grid
 from mom6_tools.DiagsCase import DiagsCase
 from mom6_tools.stats import stats_to_ds, min_da, max_da, mean_da, rms_da, std_da
 
-def parseCommandLine():
-  """
-  Parse the command line positional and optional arguments.
-  This is the highest level procedure invoked from the very end of the script.
-  """
-  parser = argparse.ArgumentParser(description=
-      '''
-      Compares (model - obs) T and S at depth levels
-      ''',
-  epilog='Written by Gustavo Marques (gmarques@ucar.edu).')
-  parser.add_argument('diag_config_yml_path', type=str, help='''Full path to the yaml file  \
-    describing the run and diagnostics to be performed.''')
-  parser.add_argument('-sd','--start_date', type=str, default='',
-                      help='''Start year to compute averages. Default is to use value set in diag_config_yml_path''')
-  parser.add_argument('-ed','--end_date', type=str, default='',
-                      help='''End year to compute averages. Default is to use value set in diag_config_yml_path''')
-  parser.add_argument('-nw','--number_of_workers',  type=int, default=0,
-                      help='''Number of workers to use (default=0, serial job).''')
+def parse_args():
+  parser = get_parser(description='''Compares (model - obs) T and S at depth levels''',
+                      epilog='Written by Gustavo Marques (gmarques@ucar.edu).')
   parser.add_argument('-b','--basin',  type=str, default='',
                       help='''Read basin code from file. Default is empty, \
                               which will generate basin code using genBasinMasks.''')
@@ -41,10 +27,7 @@ def parseCommandLine():
                       help='''Name of the WOA product in the oce-catalog to compare against.  \
                               Default is to use the value set in Obs:WOA in diag_config_yml_path  \
                               (woa-2018-tx2_3v2-annual-all if not set)''')
-  parser.add_argument('-debug',   help='''Add priting statements for debugging purposes''', action="store_true")
-  add_jobqueue_args(parser)
-  optCmdLineArgs = parser.parse_args()
-  return optCmdLineArgs
+  return parser.parse_args()
 
 #-- This is where all the action happends, i.e., functions for each diagnostic are called.
 
@@ -422,10 +405,10 @@ def main():
   '''
   Main procedure that calls the driver.
   '''
-  args = parseCommandLine()
+  args = parse_args()
   driver(args)
 
-# Invoke main() which calls parseCommandLine() and the driver.
+# Invoke main() which calls parse_args() and the driver.
 if __name__ == '__main__':
   main()
 

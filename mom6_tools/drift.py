@@ -12,19 +12,16 @@ from mom6_tools.m6toolbox import check_vertical_levels
 from mom6_tools.m6plot import ztplot
 from mom6_tools.DiagsCase import DiagsCase
 from datetime import datetime
-from mom6_tools.jobqueue import add_jobqueue_args, get_cluster, release_workers
+from mom6_tools.jobqueue import get_cluster, release_workers
+from mom6_tools.cli import get_parser
 from collections import OrderedDict
 import os, intake, dask, nc_time_axis, warnings
 import gsw
+import argparse
 
-try: import argparse
-except: raise Exception('This version of python is not new enough. python 2.7 or newer is required.')
-
-def options():
-  parser = argparse.ArgumentParser(description='''Compute horizontal drift and/or RMS: model versus \
-                      observations, or versus the model's own mean over reference years (--obs self).''')
-  parser.add_argument('diag_config_yml_path', type=str, help='''Full path to the yaml file  \
-                      with metadata for the experiment to be processed.''')
+def parse_args():
+  parser = get_parser(description='''Compute horizontal drift and/or RMS: model versus observations.''',
+                      dates=False)
   parser.add_argument('var', type=str, choices=['thetao', 'so', 'sigma2'],
                       help='''Name of variable to be processed: thetao, so or sigma2. sigma2 (potential \
                               density referenced to 2000 dbar, minus 1000 kg m-3) is the model's monthly \
@@ -35,8 +32,6 @@ def options():
                       help='''Compute drift. Default is False''')
   parser.add_argument('--rms', action='store_true',
                       help='''Compute rms. Default is False''')
-  parser.add_argument('-nw','--number_of_workers',  type=int, default=0,
-                      help='''Number of workers to use. Default=0 (serial).''')
   parser.add_argument('-b','--basin',  type=str, default='',
                       help='''Read basin code from file. Default is empty, \
                               which will generate basin code using genBasinMasks.''')
@@ -53,10 +48,7 @@ def options():
                       help='''Use monthly model output (--monthly) or annual means weighted by days \
                               in each month (--no-monthly). Default is set by TS: annual_mean in \
                               diag_config_yml_path (annual means if not set).''')
-  parser.add_argument('-debug', help='''Add priting statements for debugging purposes''', action="store_true")
-  add_jobqueue_args(parser)
-  cmdLineArgs = parser.parse_args()
-  return cmdLineArgs
+  return parser.parse_args()
 
 def compute_sigma2(ds):
   """
@@ -620,7 +612,7 @@ def dict_to_da(stats_dict):
 def main(stream=False):
 
   # Get options
-  args = options()
+  args = parse_args()
 
   # Read in the yaml file and create the case instance
   dcase = DiagsCase(args.diag_config_yml_path)
