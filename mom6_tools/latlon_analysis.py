@@ -9,7 +9,7 @@ import warnings
 import os, yaml
 from mom6_tools import m6plot
 from mom6_tools.MOM6grid import MOM6grid
-from mom6_tools.m6toolbox import weighted_temporal_mean_vars
+from mom6_tools.m6toolbox import time_mean
 from mom6_tools.m6toolbox import cime_xmlquery
 from mom6_tools.jobqueue import get_cluster, release_workers
 from mom6_tools.cli import get_parser
@@ -113,9 +113,7 @@ def time_mean_latlon(args, grd, variables=[], jobqueue_config=None):
     variables = ds.variables
 
   ds = ds[variables]
-  ds_sel = ds.sel(time=slice(args.start_date,args.end_date))
-  ds_ann = weighted_temporal_mean_vars(ds_sel)
-  ds1 = ds_ann.mean('time').compute()
+  ds1 = time_mean(ds, args.start_date, args.end_date).compute()
 
   try:
     area = grd.area_t

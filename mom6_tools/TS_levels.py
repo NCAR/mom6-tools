@@ -10,7 +10,7 @@ import dask
 from datetime import datetime, date
 from mom6_tools.jobqueue import get_cluster, release_workers
 from mom6_tools.cli import get_parser
-from mom6_tools.m6toolbox import add_global_attrs, genBasinMasks, weighted_temporal_mean_vars
+from mom6_tools.m6toolbox import add_global_attrs, genBasinMasks, time_mean
 from mom6_tools.m6toolbox import cime_xmlquery, check_vertical_levels
 from mom6_tools.m6plot import xycompare, polarcomparison, chooseColorLevels
 from mom6_tools.MOM6grid import MOM6grid
@@ -102,17 +102,11 @@ def driver(args):
   obs_temp = obs.thetao
   obs_salt = obs.so
 
-  print('Selecting data between {} and {}...'.format(args.start_date, args.end_date))
+  print('\n Computing time mean between {} and {}...'.format(args.start_date, args.end_date))
   startTime = datetime.now()
-  ds_sel = ds.sel(time=slice(args.start_date, args.end_date))
-  print('Time elasped: ', datetime.now() - startTime)
-
-  print('\n Computing annual means and then average in time...')
-  startTime = datetime.now()
-  # compute annual mean and then average in time
-  ds_ann = weighted_temporal_mean_vars(ds_sel)
-  temp = np.ma.masked_invalid(ds_ann.thetao.mean('time').values)
-  salt = np.ma.masked_invalid(ds_ann.so.mean('time').values)
+  ds_mean = time_mean(ds[['thetao', 'so']], args.start_date, args.end_date).load()
+  temp = np.ma.masked_invalid(ds_mean.thetao.values)
+  salt = np.ma.masked_invalid(ds_mean.so.values)
   print('Time elasped: ', datetime.now() - startTime)
 
   print('Computing stats for different basins...')
@@ -140,14 +134,14 @@ def driver(args):
 
   print('Done computing area_mom3D...')
   # temp
-  thetao_mean = ds_ann.thetao.mean('time').compute()
+  thetao_mean = ds_mean.thetao
   print('Done computing thetao_mean...')
   temp_diff = thetao_mean.rename({'z_l':'depth'}) - obs_temp
   print('Done computing thetao_diff...')
   temp_stats = myStats_da(temp_diff, area_mom3D, basins=basin_code, debug=debug).rename('thetao_bias_stats')
   print('Done computing temp_stats...')
   # salt
-  so_mean = ds_ann.so.mean('time').compute()
+  so_mean = ds_mean.so
   salt_diff = so_mean.rename({'z_l':'depth'}) - obs_salt
   salt_stats = myStats_da(salt_diff, area_mom3D, basins=basin_code, debug=debug).rename('so_bias_stats')
 
@@ -240,7 +234,7 @@ def driver(args):
   add_global_attrs(ds_thetao,attrs)
 
   ds_thetao.to_netcdf(ocn_diag_root+'/'+str(args.casename)+'_thetao_time_mean.nc')
-  so = xr.DataArray(ds.so.mean('time'), dims=['z_l','yh','xh'],
+  so = xr.DataArray(so_mean, dims=['z_l','yh','xh'],
               coords={'z_l' : ds.z_l, 'yh' : grd.yh, 'xh' : grd.xh}).rename('so')
   salt_bias = np.ma.masked_invalid(so.values - obs_salt.values)
   ds_so = xr.Dataset(data_vars={ 'so' : (('z_l','yh','xh'), so.values),

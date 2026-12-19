@@ -10,7 +10,7 @@ from datetime import datetime, date
 from mom6_tools.jobqueue import get_cluster, release_workers
 from mom6_tools.cli import get_parser
 from mom6_tools.DiagsCase import DiagsCase
-from mom6_tools.m6toolbox import add_global_attrs
+from mom6_tools.m6toolbox import add_global_attrs, time_mean
 from mom6_tools.m6plot import xycompare, xyplot
 from mom6_tools.MOM6grid import MOM6grid
 from mom6_tools.wright_eos import alpha_wright_eos, beta_wright_eos
@@ -76,16 +76,10 @@ def driver(args):
 
   print('Time elasped: ', datetime.now() - startTime)
 
-  print('Selecting data between {} and {}...'.format(args.start_date, args.end_date))
+  print('Averaging in time between {} and {}...'.format(args.start_date, args.end_date))
   startTime = datetime.now()
-  ds1 = ds1.sel(time=slice(args.start_date, args.end_date))
-  ds2 = ds2.sel(time=slice(args.start_date, args.end_date))
-  print('Time elasped: ', datetime.now() - startTime)
-
-  print('Averaging in time...')
-  startTime = datetime.now()
-  frc = ds1.mean('time').compute()
-  state = ds2.mean('time').compute()
+  frc = time_mean(ds1, args.start_date, args.end_date).compute()
+  state = time_mean(ds2, args.start_date, args.end_date).compute()
   print('Time elasped: ', datetime.now() - startTime)
 
   # bouyancy flux computed using Eq.(1) in https://doi.org/10.1002/2016GL070058

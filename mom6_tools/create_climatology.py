@@ -10,7 +10,7 @@ import subprocess
 import warnings
 from datetime import datetime
 from mom6_tools.cli import get_parser
-from mom6_tools.m6toolbox import weighted_temporal_mean_vars, add_global_attrs
+from mom6_tools.m6toolbox import time_mean, add_global_attrs
 from mom6_tools.m6toolbox import filter_vars, replace_cell_content
 from mom6_tools.MOM6grid import MOM6grid
 from mom6_tools.DiagsCase import DiagsCase
@@ -76,8 +76,7 @@ def process_dataset(ds1, grd, start_date, end_date, output_dir, casename, datase
 
     print(f'Computing annual mean for {dataset_label}...')
     startTime = datetime.now()
-    ds_ann = weighted_temporal_mean_vars(ds_sel)
-    ds_mean = ds_ann.mean('time').load()
+    ds_mean = time_mean(ds_sel, start_date, end_date).load()
     print('Time elasped: ', datetime.now() - startTime)
 
     startTime = datetime.now()

@@ -10,7 +10,7 @@ from datetime import datetime
 import gsw
 from mom6_tools.jobqueue import get_cluster, release_workers
 from mom6_tools.cli import get_parser
-from mom6_tools.m6toolbox import cime_xmlquery
+from mom6_tools.m6toolbox import cime_xmlquery, time_mean
 from mom6_tools.DiagsCase import DiagsCase
 
 warnings.filterwarnings('ignore')
@@ -134,7 +134,7 @@ def main():
 
   print('Computing time mean...')
   startTime = datetime.now()
-  vo_mean = ds_sel.vo.mean('time').compute()
+  vo_mean = time_mean(ds_sel[['vo']], args.start_date, args.end_date).vo.compute()
   print('Time elapsed:', datetime.now() - startTime)
 
   print('vo_mean shape (z_l, xh):', vo_mean.shape)

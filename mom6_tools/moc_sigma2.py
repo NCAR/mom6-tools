@@ -44,11 +44,8 @@ def main():
   if not args.start_date : args.start_date = dcase.start_date
   if not args.end_date : args.end_date = dcase.end_date
 
-  # annual means are computed before selecting by date: keep the whole last year
-  fend = f"{str(args.end_date)[:4]}-12-31" if args.end_date else None
-
   # file names are provided via yaml
-  args.sigma2 = dcase.get_fnames('rho2', args.start_date, fend)
+  args.sigma2 = dcase.get_fnames('rho2', args.start_date, args.end_date)
   args.label = dcase.label
 
   # read grid info
@@ -93,30 +90,14 @@ def main():
 
   print('Time elasped: ', datetime.now() - startTime)
 
-  # compute yearly means first since this will be used in the time series
-  attrs =  {
-         'description': 'Annual mean meridional thickness flux by components ',
-         'reduction_method': 'annual mean weighted by days in each month',
-         'casename': args.casename
-         }
-
-  print('Computing yearly means...')
+  print('Computing time mean between {} and {}...'.format(args.start_date, args.end_date))
   startTime = datetime.now()
-  ds_ann =  m6toolbox.weighted_temporal_mean_vars(ds,attrs=attrs)
-  print('Time elasped: ', datetime.now() - startTime)
-
-  startTime = datetime.now()
-  print('Selecting data between {} and {}...'.format(args.start_date, args.end_date))
-  ds_sel = ds_ann.sel(time=slice(args.start_date, args.end_date))
-  print('Time elasped: ', datetime.now() - startTime)
-
-  print('Computing time mean...')
-  startTime = datetime.now()
-  h = ds_sel['volcello']/grd_xr.areacello
-  vmo  = ds_sel['vmo'].mean(dim='time')
-  vhml  = ds_sel['vhml'].mean(dim='time')
-  vhGM  = ds_sel['vhGM'].mean(dim='time')
-  thk  = h.mean(dim='time')
+  ds_mean = m6toolbox.time_mean(ds, args.start_date, args.end_date).load()
+  thk_mean = ds_mean['volcello']/grd_xr.areacello
+  vmo  = ds_mean['vmo']
+  vhml  = ds_mean['vhml']
+  vhGM  = ds_mean['vhGM']
+  thk  = thk_mean
   print('Time elasped: ', datetime.now() - startTime)
 
   vmo  = vmo.where(vmo < 1e14)
@@ -353,8 +334,8 @@ def main():
       basin_code_xr.sel(region='BlackSea')
 
   m = basin_code_xr.sel(region='Global') - atl
-  vmo  = ds_sel['vmo'].mean(dim='time') * grid.interp(m, 'Y', padding='extend')
-  thk = h.mean(dim='time').where(m != 0)
+  vmo  = ds_mean['vmo'] * grid.interp(m, 'Y', padding='extend')
+  thk = thk_mean.where(m != 0)
   vmo  = vmo.where(vmo < 1e14)
   thk  = thk.where(thk < 1e10)
   zrho = thk.mean(dim='xh').cumsum(dim='rho2_l')
@@ -430,8 +411,8 @@ def main():
       basin_code_xr.sel(region='HudsonBay') + basin_code_xr.sel(region='MedSea') + \
       basin_code_xr.sel(region='BlackSea')
 
-  vmo  = ds_sel['vmo'].mean(dim='time') * grid.interp(m, 'Y', padding='extend')
-  thk = h.mean(dim='time').where(m != 0)
+  vmo  = ds_mean['vmo'] * grid.interp(m, 'Y', padding='extend')
+  thk = thk_mean.where(m != 0)
   vmo  = vmo.where(vmo < 1e14)
   thk  = thk.where(thk < 1e10)
   zrho = thk.mean(dim='xh').cumsum(dim='rho2_l')
