@@ -10,7 +10,7 @@ import cftime
 import matplotlib.pyplot as plt
 from mom6_tools.m6toolbox import cime_xmlquery
 from mom6_tools.ClimoGenerator import ClimoGenerator
-from mom6_tools.m6toolbox import genBasinMasks, add_global_attrs
+from mom6_tools.m6toolbox import genBasinMasks, add_global_attrs, time_mean
 from mom6_tools.m6plot import ztplot, plot_stats_da, xyplot
 from mom6_tools.MOM6grid import MOM6grid
 from mom6_tools.DiagsCase import DiagsCase
@@ -722,7 +722,7 @@ def xystats(fname, variables, grd, basins, args, jobqueue_config=None):
 
     # time mean
     ds_avg_var = ds_avg[var]
-    ds_var_mean = ds_avg_var.mean(dim='time')
+    ds_var_mean = time_mean(ds_avg[[var]], args.start_date, args.end_date)[var]
     ds_var_mean.to_netcdf(args.ocn_diag_root+'/'+str(args.casename)+'_'+str(var)+'_time_ave.nc')
     dummy = np.ma.masked_invalid(ds_var_mean.values)
     xyplot(dummy, grd.geolon.values, grd.geolat.values, area.values, save=savefig1,

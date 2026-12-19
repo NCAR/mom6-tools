@@ -9,7 +9,7 @@ import dask, intake
 from datetime import datetime, date
 from mom6_tools.jobqueue import add_jobqueue_args, get_cluster, release_workers
 from mom6_tools.m6toolbox import add_global_attrs, cime_xmlquery
-from mom6_tools.m6toolbox import weighted_temporal_mean
+from mom6_tools.m6toolbox import time_mean
 from mom6_tools.m6plot import xycompare, xyplot
 from mom6_tools.MOM6grid import MOM6grid
 from mom6_tools.DiagsCase import DiagsCase
@@ -140,14 +140,9 @@ def get_speed(ds, var, grd, args):
   Compute sea surface speed climatology.
   '''
 
-  print('Computing yearly means...')
-  startTime = datetime.now()
-  ds_ann =  weighted_temporal_mean(ds,var)
-  print('Time elasped: ', datetime.now() - startTime)
-
   print('Computing time mean...')
   startTime = datetime.now()
-  ds_mean = ds_ann.mean('time').compute()
+  ds_mean = time_mean(ds[[var]], args.start_date, args.end_date)[var].compute()
   print('Time elasped: ', datetime.now() - startTime)
 
   print('Computing mean sea level climatology...')
@@ -176,14 +171,9 @@ def get_SSH(ds1, ds2, var, grd, args):
   Compute sea surface height mean and variance climatology.
   ds1 is the monthly dataset and ds2 is the daily dataset
   '''
-  print('Computing yearly means...')
-  startTime = datetime.now()
-  ds_ann =  weighted_temporal_mean(ds1,var)
-  print('Time elasped: ', datetime.now() - startTime)
-
   print('Computing time mean...')
   startTime = datetime.now()
-  ds_mean = ds_ann.mean('time').compute()
+  ds_mean = time_mean(ds1[[var]], args.start_date, args.end_date)[var].compute()
   print('Time elasped: ', datetime.now() - startTime)
 
   print('Computing mean sea level climatology...')
