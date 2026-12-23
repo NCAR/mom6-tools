@@ -9,8 +9,8 @@ import intake
 from datetime import datetime
 from mom6_tools.jobqueue import get_cluster, release_workers
 from mom6_tools.DiagsCase import DiagsCase
-from mom6_tools.m6toolbox import weighted_temporal_mean_vars, add_global_attrs, check_vertical_levels
 from mom6_tools.cli import get_parser
+from mom6_tools.m6toolbox import time_mean, add_global_attrs, check_vertical_levels
 import gsw
 import argparse
 
@@ -162,7 +162,7 @@ def model_time_mean(files, start_date, end_date, ys, parallel=False, empty_msg=N
 
   print('Computing annual means and then average in time (years {})...'.format(years))
   startTime = datetime.now()
-  mean = weighted_temporal_mean_vars(ds[['thetao', 'so', 'sigma2']]).mean('time').load()
+  mean = time_mean(ds[['thetao', 'so', 'sigma2']], start_date, end_date).load()
   print('Time elasped: ', datetime.now() - startTime)
   return mean, years, len(yrs), ds.sigma2.attrs['source']
 

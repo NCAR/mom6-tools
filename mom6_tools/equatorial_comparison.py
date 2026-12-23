@@ -13,7 +13,7 @@ from mom6_tools.cli import get_parser
 from mom6_tools.DiagsCase import DiagsCase
 from mom6_tools.m6plot import yzcompare, yzplot
 from mom6_tools.MOM6grid import MOM6grid
-from mom6_tools.m6toolbox import shiftgrid, add_global_attrs, weighted_temporal_mean_vars
+from mom6_tools.m6toolbox import shiftgrid, add_global_attrs, time_mean
 from mom6_tools.m6toolbox import cime_xmlquery, check_vertical_levels
 
 def parse_args():
@@ -107,16 +107,13 @@ def driver(args):
   # keep layers down to zmax (nk layers, nk+1 interfaces)
   zmax = 500.
   nk = int((ds.z_l <= zmax).sum())
-  ds_sel = ds.sel(time=slice(args.start_date, args.end_date)).sel(yh=slice(-10,10)).isel(z_i=slice(0,nk+1)).isel(z_l=slice(0,nk))
+  ds_sel = ds.sel(yh=slice(-10,10)).isel(z_i=slice(0,nk+1)).isel(z_l=slice(0,nk))
   print('Time elasped: ', datetime.now() - startTime)
 
-  print('Annual mean then time averaging...')
+  print('Computing time mean...')
   startTime = datetime.now()
-  ds_ann = weighted_temporal_mean_vars(ds_sel)
-  thetao = ds_ann.thetao.mean('time')
-  so = ds_ann.so.mean('time')
-  uo = ds_ann.uo.mean('time')
-  thetao, so, uo = dask.compute(thetao, so, uo)
+  ds_mean = time_mean(ds_sel[['thetao', 'so', 'uo']], args.start_date, args.end_date).load()
+  thetao, so, uo = ds_mean.thetao, ds_mean.so, ds_mean.uo
   print('Time elasped: ', datetime.now() - startTime)
 
   # find point closest to eq. and select data
