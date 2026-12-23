@@ -8,32 +8,37 @@ import textwrap
 import re
 import subprocess
 import nbformat
-import argparse, warnings
+import warnings
 from datetime import datetime
+from mom6_tools.cli import get_parser
 from mom6_tools.m6toolbox import weighted_temporal_mean_vars, add_global_attrs
 from mom6_tools.m6toolbox import filter_vars_2D_tracers
 from mom6_tools.m6toolbox import replace_cell_content
 from mom6_tools.DiagsCase import DiagsCase
 from mom6_tools.m6toolbox import genBasinMasks
+import argparse
 
 # Suppress warnings
 warnings.filterwarnings("ignore")
 
 def parse_args():
-    parser = argparse.ArgumentParser(description=
-        "This script computes area-weighted mean and integral time series of a given ocean variable "
-        "over predefined ocean basin masks. It takes as input a dataset file and loops "
-        "over specified basin masks to extract and average/integrate the variable within each region.")
-    parser.add_argument('config_yml', type=str, help='Path to YAML configuration file.')
-    parser.add_argument('-v', '--variable', type=str, default='', help='Variable to be processed (default is empty, it will process all 2D variables on tracer points).')
-    parser.add_argument('-f', '--fname', type=str, default='native', help='Name of the history file stream (default is native)')
+    parser = get_parser(description='''This script computes area-weighted mean and integral time series of a given
+                        ocean variable over predefined ocean basin masks. It takes as input a dataset file and
+                        loops over specified basin masks to extract and average/integrate the variable within
+                        each region.''',
+                        dates=False,
+                        workers=False)
     parser.add_argument('-b', '--basin', type=str, default='', help='Read basin code from file. Default is empty, '
                         'which will generate basin code using genBasinMasks.')
     parser.add_argument('--monthly', action=argparse.BooleanOptionalAction, default=None,
                         help='Use monthly model output (--monthly) or annual means weighted by days in each '
                              'month (--no-monthly). Default is set by TS: annual_mean in config_yml '
                              '(annual means if not set).')
-    parser.add_argument('-debug', action='store_true', help='Enable debug mode.')
+    parser.add_argument('-v', '--variable', type=str, default='',
+                        help='''Variable to be processed (default is empty, it will process all 2D variables on
+                        tracer points).''')
+    parser.add_argument('-f', '--fname', type=str, default='native',
+                        help='''Name of the history file stream (default is native)''')
     return parser.parse_args()
 
 # Function to submit PBS script for each variable
@@ -168,7 +173,7 @@ def main():
     fname = args.fname
 
     # Read in the yaml file and create the case instance
-    dcase = DiagsCase(args.config_yml)
+    dcase = DiagsCase(args.diag_config_yml_path)
     stream = dcase.get_fnames(fname, dcase.ts_start_date, dcase.ts_end_date)
 
     args.casename = dcase.casename
@@ -195,7 +200,8 @@ def main():
     if not args.basin : args.basin = dcase.basin_file
     basin_code = genBasinMasks(grd.geolon.values, grd.geolat.values, depth, basin_from_file=args.basin)
 
-    ts_path = os.path.normpath(os.path.join(ocn_diag_root, '..', 'notebooks', 'ts'))
+    # Notebooks go in notebooks/ next to diag_config.yml, where the template's 'from misc import *' finds misc.py
+    ts_path = os.path.join(os.path.dirname(os.path.abspath(args.diag_config_yml_path)), 'notebooks', 'ts')
     os.makedirs(ts_path, exist_ok=True)
     print(f"created {ts_path}")
 
