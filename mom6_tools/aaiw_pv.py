@@ -166,6 +166,63 @@ def main(stream=False):
   print('{} was run successfully!'.format(os.path.basename(__file__)))
   return
 
+def plot_aaiw_formation(mld, sst, sss, mld_obs, sst_obs, sss_obs, geolon, geolat, wet, area, label,
+                        obs_label='Observations (de Boyer 2023 MLD, WOA18)', mld_min=300.,
+                        sig1_range=(31.6, 31.9), fname=None):
+  """Map where AAIW forms: September mixed layer depth with the Aug-Sep surface sigma1 contours of the AAIW range
+  (sig1_range and its midpoint), model next to observations, south of 30S. Deep late-winter mixed layers inside
+  the outcrop band ventilate AAIW densities. All inputs are 2D numpy arrays on the model grid; sst/sss are Aug-Sep
+  means (potential temperature, practical salinity). Prints the area with MLD > mld_min inside the band and its
+  split between the SE Pacific (130W-70W) and the rest of the Pacific (150E-130W). Returns those numbers.
+  The figure is saved to fname only if fname is given; by default (fname=None) it is only drawn."""
+  import gsw
+  import cartopy.crs as ccrs
+  from matplotlib.colors import ListedColormap
+  geolat = np.asarray(geolat, dtype=float); geolon = np.asarray(geolon, dtype=float)
+  rows = np.where((np.nan_to_num(geolat, nan=0.) < -30).any(axis=1))[0]
+  sl = slice(int(rows.min()), int(rows.max()) + 1)
+  lat, lon = geolat[sl].copy(), geolon[sl].copy()
+  ok = np.isfinite(lat) & np.isfinite(lon)   # fill land-block coordinates (raw geolon is continuous along rows)
+  lat = np.where(ok, lat, np.nanmedian(lat, axis=1, keepdims=True))
+  lon = np.where(ok, lon, np.nanmedian(lon, axis=0, keepdims=True))
+  wet, area = np.asarray(wet)[sl] > 0, np.nan_to_num(np.asarray(area)[sl])
+
+  def sig1(T, S):
+    SA = gsw.SA_from_SP(np.asarray(S)[sl], 0., lon, lat)
+    return gsw.sigma1(SA, gsw.CT_from_pt(SA, np.asarray(T)[sl]))
+
+  panels = [(label, np.asarray(mld)[sl], sig1(sst, sss)), (obs_label, np.asarray(mld_obs)[sl], sig1(sst_obs, sss_obs))]
+  levs = [sig1_range[0], 0.5 * (sig1_range[0] + sig1_range[1]), sig1_range[1]]
+  proj = ccrs.SouthPolarStereo(central_longitude=-110)
+  fig, axs = plt.subplots(1, 2, figsize=(14, 7.2), subplot_kw=dict(projection=proj), constrained_layout=True)
+  out = {}
+  lon360 = lon % 360
+  for ax, (title, m, s1) in zip(axs, panels):
+    ax.set_extent([-180, 180, -75, -30], ccrs.PlateCarree())
+    pc = ax.pcolormesh(lon, lat, np.ma.masked_where(~wet | ~np.isfinite(m), m), vmin=0, vmax=600,
+                       cmap='cubehelix_r', transform=ccrs.PlateCarree(), shading='nearest')
+    cs = ax.contour(lon, lat, np.ma.masked_where(~wet, s1), levels=levs, colors=['#1f77b4', 'k', '#d62728'],
+                    linewidths=[1.2, 1.6, 1.2], transform=ccrs.PlateCarree())
+    ax.clabel(cs, fmt='%.2f', fontsize=8)
+    ax.pcolormesh(lon, lat, np.ma.masked_where(wet, np.ones_like(lat)), cmap=ListedColormap(['0.8']),
+                  transform=ccrs.PlateCarree(), shading='nearest', zorder=3)   # model land mask, no Natural Earth download
+    ax.gridlines(draw_labels=False, lw=0.3, color='0.5')
+    ax.set_title(title, fontsize=11)
+    sel = wet & np.isfinite(m) & (m > mld_min) & (s1 >= sig1_range[0]) & (s1 <= sig1_range[1])
+    tot = area[sel].sum()
+    sep = area[sel & (lon360 >= 230) & (lon360 <= 290)].sum()
+    cpac = area[sel & (lon360 >= 150) & (lon360 < 230)].sum()
+    out[title] = dict(area_Mkm2=tot / 1e12, se_pacific=sep / max(tot, 1.), central_pacific=cpac / max(tot, 1.))
+    print('{}: MLD > {:.0f} m inside sigma1 {}-{}: {:.2f} million km2 ({:.0%} SE Pacific 130W-70W, '
+          '{:.0%} 150E-130W)'.format(title, mld_min, sig1_range[0], sig1_range[1], tot / 1e12,
+                                     sep / max(tot, 1.), cpac / max(tot, 1.)))
+  fig.colorbar(pc, ax=axs, shrink=0.7, label='September mixed layer depth (m)')
+  fig.suptitle(r'Where AAIW forms: deep late-winter mixed layers where the surface density is in the AAIW range '
+               r'(Aug-Sep surface $\sigma_1$ contours {:.2f} / {:.2f} / {:.2f})'.format(*levs), fontsize=11)
+  if fname:
+    plt.savefig(fname, bbox_inches='tight')
+  return out
+
 def plot_aaiw_pv_obs(dsobs, levels, colors):
   '''Compute and plot the buoyancy contribution to potential \
     vorticity over the Pacific Sector of the Southern Ocean using \
