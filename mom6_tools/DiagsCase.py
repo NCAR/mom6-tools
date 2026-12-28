@@ -215,6 +215,10 @@ class DiagsCase(object,):
         Catalog name of the mixed layer depth dataset (Obs.MLD)
     aaiw
         Catalog name of the obs dataset used by aaiw_pv.py (Obs.AAIW)
+    drifter
+        Catalog name of the surface drifter velocity dataset (Obs.Drifter)
+    drifter_depth
+        Depth (m) at which model velocities are compared with the drifters (Obs.Drifter_depth)
 
     Methods
     -------
@@ -271,6 +275,8 @@ class DiagsCase(object,):
                     Zonal_Means: ... # optional; Name of the obs data used by zonal_means.py (default: the WOA value above)
                     MLD: ...      # optional; Name of the MLD data in the ocean catalogs (default is mld-deboyer-2023-tx2_3v2)
                     AAIW: ...     # optional; Name of the obs data used by aaiw_pv.py (default is rg-argo-2018)
+                    Drifter: ...  # optional; Name of the drifter velocity data used by sfc_velocity.py (default is drifter_climo-tx2_3-monthly)
+                    Drifter_depth: ... # optional; Depth (m) of the model velocities compared with the drifters in sfc_velocity.py (default is 15.0)
                 Misc:          # optional
                     savefigs: ... # optional; defaults to True
                     png_dir: ...  # optional; path to output PNG figures (default: 'PNG')
@@ -341,6 +347,8 @@ class DiagsCase(object,):
         self.zonal_means = self.get_value('Zonal_Means', 'Obs') or self.woa
         self.mld = self.get_value('MLD', 'Obs') or 'mld-deboyer-2023-tx2_3v2'
         self.aaiw = self.get_value('AAIW', 'Obs') or 'rg-argo-2018'
+        self.drifter = self.get_value('Drifter', 'Obs') or 'drifter_climo-tx2_3-monthly'
+        self.drifter_depth = float(self.get_value('Drifter_depth', 'Obs') or 15.0)
 
         self.savefigs = self.get_value('savefigs', 'Misc', True)
         self.png_dir = self.get_path('png_dir', 'Misc') or 'PNG'
