@@ -19,6 +19,14 @@ from mom6_tools.m6toolbox import infer_bounds
 from mom6_tools.m6toolbox import standard_grid_area
 from mom6_tools.MOM6grid import MOM6grid
 
+# Fixed T/S levels shared by the model (plot_aaiw_pv) and Argo (plot_aaiw_pv_obs) figures,
+# so their colorbars and contour lines can be compared directly. Values outside these
+# ranges are shown by the colorbar's extend arrows.
+THETAO_LEVELS = np.arange(-2., 30.01, 1.)       # degC, filled
+THETAO_LINES = np.arange(-2., 30.01, 2.)        # degC, contour lines
+SO_LEVELS = np.arange(33.8, 36.201, 0.1)        # psu, filled
+SO_LINES = np.arange(33.8, 36.201, 0.2)         # psu, contour lines
+
 def parse_args():
   parser = get_parser(description='''Script for computing and plotting the buoyancy contribution to potential
                       vorticity over the Pacific Sector of the Southern Ocean.
@@ -308,8 +316,8 @@ def plot_aaiw_pv_obs(dsobs, levels, colors):
   fig, ax = plt.subplots(1, 2, figsize=(14, 6), sharey=True)
 
   # Plot potential temperature
-  cf1 = ax[0].contourf(thetao.yh, -thetao.z_l, thetao, levels=20, cmap='RdYlBu_r', extend='both')
-  c1 = ax[0].contour(thetao.yh, -thetao.z_l, thetao, levels=10, colors='k', linewidths=0.5)
+  cf1 = ax[0].contourf(thetao.yh, -thetao.z_l, thetao, levels=THETAO_LEVELS, cmap='RdYlBu_r', extend='both')
+  c1 = ax[0].contour(thetao.yh, -thetao.z_l, thetao, levels=THETAO_LINES, colors='k', linewidths=0.5)
   ax[0].clabel(c1, inline=True, fontsize=8)
   ax[0].set_ylabel('Depth (m)')
   ax[1].set_xlabel('Latitude')
@@ -318,8 +326,8 @@ def plot_aaiw_pv_obs(dsobs, levels, colors):
   plt.colorbar(cf1, ax=ax[0], label='Thetao (°C)', orientation='horizontal')
 
   # Plot salinity
-  cf2 = ax[1].contourf(so.yh, -so.z_l, so, levels=20, cmap='viridis', extend='both')
-  c2 = ax[1].contour(so.yh, -so.z_l, so, levels=10, colors='k', linewidths=0.5)
+  cf2 = ax[1].contourf(so.yh, -so.z_l, so, levels=SO_LEVELS, cmap='viridis', extend='both')
+  c2 = ax[1].contour(so.yh, -so.z_l, so, levels=SO_LINES, colors='k', linewidths=0.5)
   ax[1].clabel(c2, inline=True, fontsize=8)
   ax[1].set_xlabel('Latitude')
   ax[1].set_title('Salinity (PSU)')
@@ -382,8 +390,8 @@ def plot_aaiw_pv(y, zl, pv, thetao, so, volume, levels, colors, args):
   fig, ax = plt.subplots(1, 2, figsize=(14, 6), sharey=True)
 
   # Plot potential temperature
-  cf1 = ax[0].contourf(y, thetao.z_l, thetao, levels=20, cmap='RdYlBu_r', extend='both')
-  c1 = ax[0].contour(y, thetao.z_l, thetao, levels=10, colors='k', linewidths=0.5)
+  cf1 = ax[0].contourf(y, thetao.z_l, thetao, levels=THETAO_LEVELS, cmap='RdYlBu_r', extend='both')
+  c1 = ax[0].contour(y, thetao.z_l, thetao, levels=THETAO_LINES, colors='k', linewidths=0.5)
   ax[0].clabel(c1, inline=True, fontsize=8)
   ax[0].set_ylabel('Depth (m)')
   ax[0].set_xlabel('Latitude')
@@ -391,8 +399,8 @@ def plot_aaiw_pv(y, zl, pv, thetao, so, volume, levels, colors, args):
   plt.colorbar(cf1, ax=ax[0], label='Thetao (°C)', orientation='horizontal')
 
   # Plot salinity
-  cf2 = ax[1].contourf(y, so.z_l, so, levels=20, cmap='viridis', extend='both')
-  c2 = ax[1].contour(y, so.z_l, so, levels=10, colors='k', linewidths=0.5)
+  cf2 = ax[1].contourf(y, so.z_l, so, levels=SO_LEVELS, cmap='viridis', extend='both')
+  c2 = ax[1].contour(y, so.z_l, so, levels=SO_LINES, colors='k', linewidths=0.5)
   ax[1].clabel(c2, inline=True, fontsize=8)
   ax[1].set_xlabel('Latitude')
   ax[1].set_title('Salinity (PSU)')
