@@ -45,7 +45,7 @@ def main():
   args = parse_args()
   
   output_dir = Path(args.output_dir)
-  ocn_diag_root = args.ocn_diag_root or output_dir / "ncfiles"
+  ocn_diag_root = args.ocn_diag_root or str(output_dir / "ncfiles")
   os.makedirs(output_dir, exist_ok = True)
   os.makedirs(ocn_diag_root, exist_ok = True)
   

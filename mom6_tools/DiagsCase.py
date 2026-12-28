@@ -197,7 +197,8 @@ class DiagsCase(object,):
     basin_file
         File with pre-computed basin masks (Misc.basin_file; '' means masks are computed)
     ocn_diag_root
-        Directory used for diagnostic outputs (created at construction time)
+        Directory used for diagnostic outputs (Case.OCN_DIAG_ROOT; default 'ncfiles'),
+        created at construction time, see create_output_dir
     hist_dir
         Directory containing MOM6 history (output) files, read from -- distinct
         from ocn_diag_root, which is written to
@@ -239,7 +240,7 @@ class DiagsCase(object,):
 
                 Case:
                     CASEROOT: ... # required; path to the case root directory
-                    OCN_DIAG_ROOT: ... # required; path to diagnostics output files
+                    OCN_DIAG_ROOT: ... # optional; path to diagnostics output files (default: 'ncfiles')
                     SNAME: ... # required; short name of the case
                     HIST_FILE_PREFIX: ... # optional; prefix of history output files
                 Jobqueue: ...  # required; dask cluster settings, see mom6_tools.jobqueue
@@ -288,7 +289,7 @@ class DiagsCase(object,):
         self._config = self.full_config['Case']
 
         # Check if required keys are available and non-empty in diag_config.yml
-        required_keys = ("CASEROOT", "OCN_DIAG_ROOT", "SNAME")
+        required_keys = ("CASEROOT", "SNAME")
         missing_keys = [key for key in required_keys if not self.get_value(key)]
         if missing_keys:
             raise ValueError(
@@ -448,10 +449,13 @@ class DiagsCase(object,):
     def create_output_dir(self, subdir=None):
         """Create and return the directory used for diagnostic outputs.
 
+        Uses OCN_DIAG_ROOT from diag_config.yml if set; otherwise defaults to
+        'ncfiles' relative to the current working directory (as with create_png_dir).
+
         Parameters
         ----------
         subdir : str, optional
-            Optional subdirectory appended beneath OCN_DIAG_ROOT.
+            Optional subdirectory appended beneath the output directory.
 
         Returns
         -------
@@ -459,7 +463,7 @@ class DiagsCase(object,):
             Path to the output directory.
         """
 
-        output_dir = self.get_path('OCN_DIAG_ROOT')
+        output_dir = self.get_path('OCN_DIAG_ROOT') or 'ncfiles'
         if subdir:
             output_dir = os.path.join(output_dir, subdir)
 
