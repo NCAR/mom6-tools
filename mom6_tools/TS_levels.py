@@ -3,18 +3,16 @@
 import xarray as xr
 import numpy as np
 import matplotlib.pyplot as plt
-import warnings, os, yaml, intake
+import warnings, os, intake
 import pandas as pd
 from collections import OrderedDict
-import dask
 from datetime import datetime, date
 from mom6_tools.jobqueue import get_cluster, release_workers
 from mom6_tools.cli import get_parser
 from mom6_tools.m6toolbox import add_global_attrs, weighted_temporal_mean_vars
 from mom6_tools.basin_masks import genBasinMasks
-from mom6_tools.m6toolbox import cime_xmlquery, check_vertical_levels
+from mom6_tools.m6toolbox import check_vertical_levels
 from mom6_tools.m6plot import xycompare, polarcomparison, chooseColorLevels
-from mom6_tools.MOM6grid import MOM6grid
 from mom6_tools.DiagsCase import DiagsCase
 from mom6_tools.stats import stats_to_ds, min_da, max_da, mean_da, rms_da, std_da
 

@@ -2,7 +2,7 @@
 
 # generates MOM6 diagnostics
 
-from netCDF4 import MFDataset, Dataset
+from netCDF4 import MFDataset
 import numpy as np
 import matplotlib.pyplot as plt
 from mom6_tools.m6plot import xyplot

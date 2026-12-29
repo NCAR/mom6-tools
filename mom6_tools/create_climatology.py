@@ -1,7 +1,6 @@
 #!/usr/bin/env python
 
 import os
-import yaml
 import xarray as xr
 import numpy as np
 import glob
@@ -12,7 +11,6 @@ from datetime import datetime
 from mom6_tools.cli import get_parser
 from mom6_tools.m6toolbox import weighted_temporal_mean_vars, add_global_attrs
 from mom6_tools.m6toolbox import filter_vars, replace_cell_content
-from mom6_tools.MOM6grid import MOM6grid
 from mom6_tools.DiagsCase import DiagsCase
 
 # Suppress warnings

@@ -6,7 +6,7 @@ import xarray as xr
 import numpy
 import nc_time_axis
 import matplotlib.pyplot as plt
-import os, yaml
+import os
 from mom6_tools.m6toolbox import weighted_temporal_mean
 from mom6_tools.DiagsCase import DiagsCase, filter_by_date
 from mom6_tools.jobqueue import get_cluster, release_workers

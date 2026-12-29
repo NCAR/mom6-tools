@@ -1,9 +1,9 @@
 #!/usr/bin/env python
 
-import io, yaml, os
+import os
 import matplotlib.pyplot as plt
 import numpy as np
-import warnings, dask, netCDF4, intake
+import warnings
 from datetime import datetime, date
 import xarray as xr
 from mom6_tools.jobqueue import get_cluster, release_workers
@@ -12,13 +12,11 @@ import cftime
 import nc_time_axis
 import momlevel as ml
 import xwavelet as xw
-from mom6_tools.MOM6grid import MOM6grid
 from mom6_tools.m6toolbox import add_global_attrs
-from mom6_tools.m6toolbox import cime_xmlquery
 from mom6_tools.m6toolbox import weighted_temporal_mean_vars
 from mom6_tools.m6toolbox import geoslice
 import matplotlib.pyplot as plt
-import yaml, os, intake, pickle
+import os, pickle
 from mom6_tools.DiagsCase import DiagsCase
 
 

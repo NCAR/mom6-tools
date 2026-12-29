@@ -6,11 +6,9 @@ import xarray as xr
 import numpy as np
 import matplotlib.pyplot as plt
 import warnings
-import os, yaml
+import os
 from mom6_tools import m6plot
-from mom6_tools.MOM6grid import MOM6grid
 from mom6_tools.m6toolbox import weighted_temporal_mean_vars
-from mom6_tools.m6toolbox import cime_xmlquery
 from mom6_tools.jobqueue import get_cluster, release_workers
 from mom6_tools.cli import get_parser
 from mom6_tools.DiagsCase import DiagsCase

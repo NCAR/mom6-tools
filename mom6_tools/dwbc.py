@@ -5,12 +5,11 @@ import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib as mpl
 from scipy.interpolate import interp1d
-import warnings, os, yaml, dask
+import warnings, os
 from datetime import datetime
 import gsw
 from mom6_tools.jobqueue import get_cluster, release_workers
 from mom6_tools.cli import get_parser
-from mom6_tools.m6toolbox import cime_xmlquery
 from mom6_tools.DiagsCase import DiagsCase
 
 warnings.filterwarnings('ignore')

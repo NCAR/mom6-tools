@@ -1,9 +1,9 @@
 #!/usr/bin/env python
 
-import io, yaml, os
+import os
 import matplotlib.pyplot as plt
 import numpy as np
-import warnings, dask, netCDF4, intake
+import warnings
 from datetime import datetime, date
 import xarray as xr
 from mom6_tools.jobqueue import get_cluster, release_workers
@@ -13,11 +13,9 @@ from mom6_tools import m6plot
 from mom6_tools.DiagsCase import DiagsCase
 from mom6_tools.m6toolbox import weighted_temporal_mean_vars
 from mom6_tools.m6toolbox import add_global_attrs
-from mom6_tools.m6toolbox import cime_xmlquery
 from mom6_tools.m6toolbox import geoslice
 from mom6_tools.m6toolbox import infer_bounds
 from mom6_tools.m6toolbox import standard_grid_area
-from mom6_tools.MOM6grid import MOM6grid
 
 # Fixed T/S levels shared by the model (plot_aaiw_pv) and Argo (plot_aaiw_pv_obs) figures,
 # so their colorbars and contour lines can be compared directly. Values outside these
