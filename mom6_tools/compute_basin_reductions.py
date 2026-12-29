@@ -15,7 +15,7 @@ from mom6_tools.m6toolbox import weighted_temporal_mean_vars, add_global_attrs
 from mom6_tools.m6toolbox import filter_vars_2D_tracers
 from mom6_tools.m6toolbox import replace_cell_content
 from mom6_tools.DiagsCase import DiagsCase
-from mom6_tools.m6toolbox import genBasinMasks
+from mom6_tools.basin_masks import genBasinMasks
 import argparse
 
 # Suppress warnings

@@ -7,7 +7,8 @@ Functions used to calculate the drift of scalars within defined regions and glob
 import xarray as xr
 import numpy as np
 import matplotlib.pyplot as plt
-from mom6_tools.m6toolbox import genBasinMasks, add_global_attrs, weighted_temporal_mean
+from mom6_tools.m6toolbox import add_global_attrs, weighted_temporal_mean
+from mom6_tools.basin_masks import genBasinMasks
 from mom6_tools.m6toolbox import check_vertical_levels, compute_sigma2
 from mom6_tools.m6plot import ztplot
 from mom6_tools.DiagsCase import DiagsCase

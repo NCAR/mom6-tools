@@ -10,7 +10,8 @@ import cftime
 import matplotlib.pyplot as plt
 from mom6_tools.m6toolbox import cime_xmlquery
 from mom6_tools.ClimoGenerator import ClimoGenerator
-from mom6_tools.m6toolbox import genBasinMasks, add_global_attrs
+from mom6_tools.m6toolbox import add_global_attrs
+from mom6_tools.basin_masks import genBasinMasks
 from mom6_tools.m6plot import ztplot, plot_stats_da, xyplot
 from mom6_tools.MOM6grid import MOM6grid
 from mom6_tools.DiagsCase import DiagsCase
