@@ -13,8 +13,6 @@ import subprocess
 import warnings
 import os
 import gsw
-# genBasinMasks moved to basin_masks.py; re-exported so existing imports keep working
-from mom6_tools.basin_masks import genBasinMasks
 
 def filter_vars_2D_tracers(ds):
     """Keep only 2D variables at tracer points."""

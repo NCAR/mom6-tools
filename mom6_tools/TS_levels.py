@@ -10,7 +10,8 @@ import dask
 from datetime import datetime, date
 from mom6_tools.jobqueue import get_cluster, release_workers
 from mom6_tools.cli import get_parser
-from mom6_tools.m6toolbox import add_global_attrs, genBasinMasks, weighted_temporal_mean_vars
+from mom6_tools.m6toolbox import add_global_attrs, weighted_temporal_mean_vars
+from mom6_tools.basin_masks import genBasinMasks
 from mom6_tools.m6toolbox import cime_xmlquery, check_vertical_levels
 from mom6_tools.m6plot import xycompare, polarcomparison, chooseColorLevels
 from mom6_tools.MOM6grid import MOM6grid

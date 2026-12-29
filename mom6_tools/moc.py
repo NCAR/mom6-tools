@@ -11,6 +11,7 @@ from mom6_tools.jobqueue import get_cluster, release_workers
 from mom6_tools.cli import get_parser
 from mom6_tools import m6plot
 from mom6_tools  import m6toolbox
+from mom6_tools.basin_masks import genBasinMasks
 from mom6_tools.MOM6grid import MOM6grid
 from mom6_tools.DiagsCase import DiagsCase
 
@@ -63,7 +64,7 @@ def main():
   except:
     depth = grd.deptho
   if not args.basin : args.basin = dcase.basin_file
-  basin_code_xr = m6toolbox.genBasinMasks(grd.geolon, grd.geolat, depth, basin_from_file=args.basin)
+  basin_code_xr = genBasinMasks(grd.geolon, grd.geolat, depth, basin_from_file=args.basin)
 
   # Atlantic, Arctic, Med, Baltic and Hudson Bay combined
   atl_regions = ['AtlanticOcean', 'Arctic', 'MedSea', 'BalticSea', 'HudsonBay']
