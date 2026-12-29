@@ -275,8 +275,10 @@ class DiagsCase(object,):
                     Zonal_Means: ... # optional; Name of the obs data used by zonal_means.py (default: the WOA value above)
                     MLD: ...      # optional; Name of the MLD data in the ocean catalogs (default is mld-deboyer-2023-tx2_3v2)
                     AAIW: ...     # optional; Name of the obs data used by aaiw_pv.py (default is rg-argo-2018)
-                    Drifter: ...  # optional; Name of the drifter velocity data used by sfc_velocity.py (default is drifter_climo-tx2_3-monthly)
-                    Drifter_depth: ... # optional; Depth (m) of the model velocities compared with the drifters in sfc_velocity.py (default is 15.0)
+                    Drifter: ...  # optional; Name of the drifter velocity data used by sfc_velocity.py
+                                    (default is drifter_climo-tx2_3-monthly)
+                    Drifter_depth: ... # optional; Depth (m) of the model velocities compared with the drifters in sfc_velocity.py
+                                         (default is 15.0)
                 Misc:          # optional
                     savefigs: ... # optional; defaults to True
                     png_dir: ...  # optional; path to output PNG figures (default: 'PNG')
