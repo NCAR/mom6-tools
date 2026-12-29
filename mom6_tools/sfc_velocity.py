@@ -37,13 +37,37 @@ def drifter_speed_cmap():
   ]
   return LinearSegmentedColormap.from_list('drifter_speed', anchors, N=256)
 
-def plot_drifter_speed(lon, lat, speed, vmax=100.,
-                       extent=(-180, 180, -70, 82),
+def plot_drifter_speed(lon, lat, speed, vmax=100., extent=None,
                        title='Annual mean drifter speed (cm/s)',
                        credit='Rick Lumpkin (NOAA/AOML)', figw=15.):
-  """Map of speed (cm/s) in the style of the NOAA/AOML drifter climatology."""
-  proj = ccrs.PlateCarree(central_longitude=-150)   # 30E on both edges
+  """Map of speed (cm/s) in the style of the NOAA/AOML drifter climatology.
+
+  extent : (lon_min, lon_max, lat_min, lat_max), optional
+    Map area in degrees. By default it follows the domain: a global domain (longitudes
+    spanning 360 degrees) gets the drifter climatology's map, (-180, 180, -70, 82) with
+    30E on both edges; a regional domain gets its own bounds, with the map centred on it.
+  """
+  lon, lat = np.asarray(lon), np.asarray(lat)
+  if lon.ndim == 1 and speed.ndim == 2:
+    lon, lat = np.meshgrid(lon, lat)
+
   data_crs = ccrs.PlateCarree()
+  lon_min, lon_max = np.nanmin(lon), np.nanmax(lon)
+  if extent is None and lon_max - lon_min < 359.:
+    # Regional: centre the map on the domain and give the extent relative to that centre.
+    # MOM6 geolon is continuous within a domain, so this also works across the dateline.
+    lat_min, lat_max = np.nanmin(lat), np.nanmax(lat)
+    pad = 0.02 * max(lon_max - lon_min, lat_max - lat_min)
+    lon_c = 0.5 * (lon_min + lon_max)
+    proj = ccrs.PlateCarree(central_longitude=lon_c)
+    extent = (lon_min - lon_c - pad, lon_max - lon_c + pad,
+              max(lat_min - pad, -90.), min(lat_max + pad, 90.))
+    extent_crs = proj
+  else:
+    proj = ccrs.PlateCarree(central_longitude=-150)   # 30E on both edges
+    if extent is None:
+      extent = (-180, 180, -70, 82)
+    extent_crs = data_crs
 
   # size the figure to the domain aspect so the map fills the frame
   r = (extent[3] - extent[2]) / (extent[1] - extent[0])
@@ -54,14 +78,10 @@ def plot_drifter_speed(lon, lat, speed, vmax=100.,
   cmap = drifter_speed_cmap()
   cmap.set_over('#000000')
 
-  lon, lat = np.asarray(lon), np.asarray(lat)
-  if lon.ndim == 1 and speed.ndim == 2:
-    lon, lat = np.meshgrid(lon, lat)
-
   cs = ax.pcolormesh(lon, lat, speed, cmap=cmap, vmin=0, vmax=vmax,
                      shading='auto', transform=data_crs, rasterized=True)
 
-  ax.set_extent(extent, crs=data_crs)
+  ax.set_extent(extent, crs=extent_crs)
   ax.add_feature(cfeature.LAND, facecolor='0.6', zorder=2)
   ax.coastlines(resolution='50m', linewidth=0.3, color='0.3', zorder=3)
 
