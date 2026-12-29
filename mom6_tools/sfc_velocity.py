@@ -1,6 +1,8 @@
 #!/usr/bin/env python
 
 import numpy as np
+import dask
+import warnings
 import xarray as xr
 import matplotlib.pyplot as plt
 from matplotlib.colors import LinearSegmentedColormap
@@ -15,7 +17,8 @@ from mom6_tools.DiagsCase import DiagsCase
 
 def parse_args():
   parser = get_parser(description='''Compute annual and monthly climatologies of the eastward (uo) and northward
-                      (vo) velocities and speed from MOM6 z-level output, at the depth of the NOAA drifter
+                      (vo) velocities (rotated from the model grid directions to true east and north)
+                      and speed from MOM6 z-level output, at the depth of the NOAA drifter
                       climatology (15 m by default), save them to netCDF files and plot the annual mean speed.''')
   parser.add_argument('-drifter_depth', '--drifter_depth', type=float, default=None,
                       help='''Depth (m) at which model velocities are compared with the drifters. \
@@ -163,6 +166,20 @@ def main():
   vo_center = xgcm_grid.interp(ds_sel['vo'], 'Y', padding='extend').rename('vo')
   speed     = np.sqrt(uo_center**2 + vo_center**2).rename('speed')
 
+  # Rotate from the model grid directions to true east and north (they differ where the
+  # grid is curved, e.g. north of ~65N on tripolar grids). Speed is not changed by this.
+  # MOM6 maps east/north to grid components with u_grid = cos_rot*u_east + sin_rot*v_north
+  # and v_grid = cos_rot*v_north - sin_rot*u_east; the inverse is used here.
+  if 'sin_rot' in grd_xr and 'cos_rot' in grd_xr:
+    sin_rot, cos_rot = grd_xr['sin_rot'], grd_xr['cos_rot']
+    uo_center, vo_center = ((cos_rot*uo_center - sin_rot*vo_center).rename('uo'),
+                            (sin_rot*uo_center + cos_rot*vo_center).rename('vo'))
+    rotated = True
+  else:
+    warnings.warn('sin_rot/cos_rot not found in the static file: uo and vo are saved '
+                  'in the model grid directions, not rotated to east and north.')
+    rotated = False
+
   ds_centered = xr.Dataset({'uo': uo_center, 'vo': vo_center, 'speed': speed})
   ds_centered = ds_centered.assign_coords(time=ds_sel.time)
   ds_centered = ds_centered.assign_coords(z_l=ds_sel.z_l)
@@ -174,16 +191,12 @@ def main():
   print('Interpolating to {} m...'.format(args.drifter_depth))
   ds_centered = ds_centered.interp(z_l=args.drifter_depth)
 
-  # Annual climatology: mean of the day-weighted annual means
-  print('Computing annual climatology...')
+  # Annual climatology (mean of the day-weighted annual means) and monthly climatology,
+  # computed together so the data are read only once
+  print('Computing annual and monthly climatologies...')
   startTime = datetime.now()
-  ds_ann = time_mean(ds_centered, args.start_date, args.end_date).compute()
-  print('Time elapsed: ', datetime.now() - startTime)
-
-  # Monthly climatology
-  print('Computing monthly climatology...')
-  startTime = datetime.now()
-  ds_mon = ds_centered.groupby('time.month').mean('time').compute()
+  ds_ann, ds_mon = dask.compute(time_mean(ds_centered, args.start_date, args.end_date),
+                                ds_centered.groupby('time.month').mean('time'))
   print('Time elapsed: ', datetime.now() - startTime)
 
   # Save netCDF files
@@ -197,9 +210,19 @@ def main():
   area = grd_xr['areacello'] if 'areacello' in grd_xr else grd_xr['area_t']
   grid_vars = {'geolon': grd_xr['geolon'], 'geolat': grd_xr['geolat'],
                'areacello': area.rename('areacello')}
+  if rotated:
+    var_attrs = {'uo': {'long_name': 'Eastward velocity', 'units': 'm s-1'},
+                 'vo': {'long_name': 'Northward velocity', 'units': 'm s-1'}}
+  else:
+    var_attrs = {'uo': {'long_name': 'Velocity along the model grid x-direction', 'units': 'm s-1'},
+                 'vo': {'long_name': 'Velocity along the model grid y-direction', 'units': 'm s-1'}}
+  var_attrs['speed'] = {'long_name': 'Speed', 'units': 'm s-1'}
   for freq, ds_out in [('ann', ds_ann), ('mon', ds_mon)]:
     # the scalar z_l left by the vertical interpolation is stored as depth
     ds_out = ds_out.drop_vars('z_l').assign_coords(depth=args.drifter_depth)
+    ds_out.depth.attrs = {'long_name': 'Depth', 'units': 'm', 'positive': 'down'}
+    for var, va in var_attrs.items():
+      ds_out[var].attrs = va
     ds_out = ds_out.assign_coords(geolon=grid_vars['geolon'], geolat=grid_vars['geolat'])
     ds_out['areacello'] = grid_vars['areacello']
     add_global_attrs(ds_out, attrs)
