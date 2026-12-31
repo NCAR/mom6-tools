@@ -213,6 +213,8 @@ class DiagsCase(object,):
         `drift` may also be 'self' (see drift.py --obs).
     mld
         Catalog name of the mixed layer depth dataset (Obs.MLD)
+    aaiw
+        Catalog name of the obs dataset used by aaiw_pv.py (Obs.AAIW)
 
     Methods
     -------
@@ -268,6 +270,7 @@ class DiagsCase(object,):
                     TS_levels: ... # optional; Name of the obs data used by TS_levels.py (default: the WOA value above)
                     Zonal_Means: ... # optional; Name of the obs data used by zonal_means.py (default: the WOA value above)
                     MLD: ...      # optional; Name of the MLD data in the ocean catalogs (default is mld-deboyer-2023-tx2_3v2)
+                    AAIW: ...     # optional; Name of the obs data used by aaiw_pv.py (default is rg-argo-2018)
                 Misc:          # optional
                     savefigs: ... # optional; defaults to True
                     png_dir: ...  # optional; path to output PNG figures (default: 'PNG')
@@ -337,6 +340,7 @@ class DiagsCase(object,):
         self.ts_levels = self.get_value('TS_levels', 'Obs') or self.woa
         self.zonal_means = self.get_value('Zonal_Means', 'Obs') or self.woa
         self.mld = self.get_value('MLD', 'Obs') or 'mld-deboyer-2023-tx2_3v2'
+        self.aaiw = self.get_value('AAIW', 'Obs') or 'rg-argo-2018'
 
         self.savefigs = self.get_value('savefigs', 'Misc', True)
         self.png_dir = self.get_path('png_dir', 'Misc') or 'PNG'
