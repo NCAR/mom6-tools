@@ -16,21 +16,19 @@ import numpy as np
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
-import warnings, os, yaml, glob
+import warnings, os, glob
 from datetime import datetime
 from scipy.ndimage import uniform_filter1d
 from xgcm import Grid
-from mom6_tools.m6toolbox import add_global_attrs, cime_xmlquery
-import warnings, os, yaml
+from mom6_tools.m6toolbox import add_global_attrs
+import warnings, os
 import pandas as pd
-import dask
 from datetime import datetime, date
 from mom6_tools.jobqueue import get_cluster, release_workers
 from mom6_tools.cli import get_parser
 from mom6_tools.DiagsCase import DiagsCase
 from mom6_tools.m6toolbox import add_global_attrs
 from mom6_tools.m6plot import xycompare, xyplot
-from mom6_tools.MOM6grid import MOM6grid
 
 def parse_args():
   parser = get_parser(description='''Compute zonal-mean zonal wind stress and wind stress curl as functions of

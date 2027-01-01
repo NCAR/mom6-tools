@@ -6,15 +6,13 @@ import nc_time_axis
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
 import matplotlib.ticker as ticker
-import warnings, os, yaml
+import warnings, os
 import pandas as pd
-import dask, intake
 from datetime import datetime, date
 from mom6_tools.jobqueue import get_cluster, release_workers
 from mom6_tools.cli import get_parser
-from mom6_tools.MOM6grid import MOM6grid
 from mom6_tools.DiagsCase import DiagsCase
-from mom6_tools.m6toolbox import weighted_temporal_mean, mom6_latlon2ij, cime_xmlquery
+from mom6_tools.m6toolbox import weighted_temporal_mean, mom6_latlon2ij
 
 def parse_args():
     parser = get_parser(description='''Compares (model vs obs) T, S and U near the Equator.''',

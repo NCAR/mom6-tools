@@ -3,16 +3,15 @@
 import xarray as xr
 import numpy as np
 import matplotlib.pyplot as plt
-import warnings, os, yaml
+import warnings, os
 import pandas as pd
-import dask, intake
+import intake
 from datetime import datetime, date
 from mom6_tools.jobqueue import get_cluster, release_workers
 from mom6_tools.cli import get_parser
-from mom6_tools.m6toolbox import add_global_attrs, cime_xmlquery
+from mom6_tools.m6toolbox import add_global_attrs
 from mom6_tools.m6toolbox import weighted_temporal_mean
 from mom6_tools.m6plot import xycompare, xyplot
-from mom6_tools.MOM6grid import MOM6grid
 from mom6_tools.DiagsCase import DiagsCase
 
 def parse_args():

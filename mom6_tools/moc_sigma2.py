@@ -1,19 +1,17 @@
 #!/usr/bin/env python
 
-import io, yaml, os
+import os
 import matplotlib.pyplot as plt
 import numpy as np
-import warnings, dask, intake
+import warnings
 from datetime import datetime
 import xarray as xr
 from xgcm import Grid
-from mom6_tools.m6toolbox import cime_xmlquery
 from mom6_tools.jobqueue import get_cluster, release_workers
 from mom6_tools.cli import get_parser
 from mom6_tools import m6plot
 from mom6_tools  import m6toolbox
 from mom6_tools.basin_masks import genBasinMasks
-from mom6_tools.MOM6grid import MOM6grid
 from mom6_tools.DiagsCase import DiagsCase
 
 def parse_args():

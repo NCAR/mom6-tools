@@ -4,7 +4,7 @@ import xarray as xr
 import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib
-import warnings, os, yaml
+import warnings, os
 import pandas as pd
 import dask, intake
 from datetime import datetime, date
@@ -12,9 +12,8 @@ from mom6_tools.jobqueue import get_cluster, release_workers
 from mom6_tools.cli import get_parser
 from mom6_tools.DiagsCase import DiagsCase
 from mom6_tools.m6plot import yzcompare, yzplot
-from mom6_tools.MOM6grid import MOM6grid
 from mom6_tools.m6toolbox import shiftgrid, add_global_attrs, weighted_temporal_mean_vars
-from mom6_tools.m6toolbox import cime_xmlquery, check_vertical_levels
+from mom6_tools.m6toolbox import check_vertical_levels
 
 def parse_args():
   parser = get_parser(description='''Compares (model vs obs) T, S and U near the Equator.''',
