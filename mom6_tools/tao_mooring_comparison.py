@@ -14,7 +14,7 @@ from mom6_tools.jobqueue import get_cluster, release_workers
 from mom6_tools.cli import get_parser
 from mom6_tools.MOM6grid import MOM6grid
 from mom6_tools.DiagsCase import DiagsCase
-from mom6_tools.m6toolbox import weighted_temporal_mean, mom6_latlon2ij, cime_xmlquery
+from mom6_tools.m6toolbox import weighted_temporal_mean, time_mean, mom6_latlon2ij, cime_xmlquery
 
 def parse_args():
     parser = get_parser(description='''Compares (model vs obs) T, S and U near the Equator.''',
@@ -81,7 +81,7 @@ def driver(args):
 
     print('Clim. Mean and Annual Cycle then time averaging...')
     startTime = datetime.now()
-    uo_ann_clim = weighted_temporal_mean(ds_sel,'uo').mean('time').compute()
+    uo_ann_clim = time_mean(ds_sel[['uo']], args.start_date, args.end_date)['uo'].compute()
     uo_mon_clim = ds_sel['uo'].transpose().groupby('time.month').mean('time').squeeze().compute()
     print('Time elasped: ', datetime.now() - startTime)
 
